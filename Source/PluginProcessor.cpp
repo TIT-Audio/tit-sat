@@ -74,11 +74,11 @@ void TitSatProcessor::prepareToPlay (double sr, int b)
 {
     fs = sr; block = juce::jmax (64, b); sampleRateAtomic = sr;
     for (int i = 0; i < 5; ++i) cores[(size_t) i].prepare ((float) (fs * (double) (1 << i)));
-    using OS = juce::dsp::Oversampling<float>;
+    osDesign = titsat::makeDesigns (false);
     for (int i = 0; i < 4; ++i)
     {
-        osM[i] = std::make_unique<OS> (2, (size_t) (i + 1), OS::filterHalfBandFIREquiripple, true, false); osM[i]->initProcessing ((size_t) block);
-        for (auto& ob : osB) { ob[i] = std::make_unique<OS> (2, (size_t) (i + 1), OS::filterHalfBandFIREquiripple, true, false); ob[i]->initProcessing ((size_t) block); }
+        osM[i] = std::make_unique<titsat::Oversampler> (osDesign, i + 1, block);
+        for (auto& ob : osB) ob[i] = std::make_unique<titsat::Oversampler> (osDesign, i + 1, block);
     }
     juce::dsp::ProcessSpec spec { fs, (juce::uint32) block, 2 };
     for (int j = 0; j < titsat::kMaxBands; ++j) { linConv[(size_t) j].reset(); bandBuf[(size_t) j].setSize (2, block, false, true, true); }
@@ -167,6 +167,8 @@ void TitSatProcessor::processLinear (juce::AudioBuffer<float>& b, int off, int n
         auto& bb = bandBuf[(size_t) j];
         for (int c = 0; c < 2; ++c) bb.copyFrom (c, 0, xBuf, c, 0, n);
         linConv[(size_t) j].process (bb.getWritePointer (0), bb.getWritePointer (1), n);
+        if (core->gatedNow[j]) { wasGated[(size_t) j] = true; continue; }   // muted / not soloed: no output, nothing to compute
+        if (wasGated[(size_t) j]) { wasGated[(size_t) j] = false; if (osNow > 0) osB[j][osNow - 1]->reset(); }
         juce::dsp::AudioBlock<float> blk (bb.getArrayOfWritePointers(), 2, (size_t) n);
         if (osNow > 0)
         {
@@ -206,10 +208,14 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
     else if (osNow > 0)
     {
         auto& ob = *osM[osNow - 1];
-        juce::dsp::AudioBlock<float> blk (b.getArrayOfWritePointers(), (size_t) nc, (size_t) n);
-        auto up = ob.processSamplesUp (blk);
-        core->process (up.getChannelPointer (0), nc > 1 ? up.getChannelPointer (1) : nullptr, (int) up.getNumSamples());
-        ob.processSamplesDown (blk);
+        juce::dsp::AudioBlock<float> whole (b.getArrayOfWritePointers(), (size_t) nc, (size_t) n);
+        for (int off = 0; off < n; off += block)   // never more than the prepared block size at once (some hosts exceed it)
+        {
+            auto blk = whole.getSubBlock ((size_t) off, (size_t) juce::jmin (block, n - off));
+            auto up = ob.processSamplesUp (blk);
+            core->process (up.getChannelPointer (0), nc > 1 ? up.getChannelPointer (1) : nullptr, (int) up.getNumSamples());
+            ob.processSamplesDown (blk);
+        }
     }
     else core->process (b.getWritePointer (0), nc > 1 ? b.getWritePointer (1) : nullptr, n);
     if (ag)

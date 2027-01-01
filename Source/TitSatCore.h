@@ -59,6 +59,58 @@ struct Split
     }
 };
 
+// Crossover splitter for both channels at once (lane 0 = first channel, lane 1 = second), same filters as Split
+#ifdef TITSAT_SSE
+using V4 = __m128;
+inline V4 vld (const float* p) { return _mm_load_ps (p); }
+inline void vst (float* p, V4 v) { _mm_store_ps (p, v); }
+inline V4 vadd (V4 a, V4 b) { return _mm_add_ps (a, b); }
+inline V4 vsub (V4 a, V4 b) { return _mm_sub_ps (a, b); }
+inline V4 vmul (V4 a, V4 b) { return _mm_mul_ps (a, b); }
+inline V4 vpack (float a, float b) { return _mm_set_ps (0.f, 0.f, b, a); }
+inline float vlane0 (V4 v) { return _mm_cvtss_f32 (v); }
+inline float vlane1 (V4 v) { return _mm_cvtss_f32 (_mm_shuffle_ps (v, v, 1)); }
+#else
+struct V4 { float v[4]; };
+inline V4 vld (const float* p) { return { { p[0], p[1], p[2], p[3] } }; }
+inline void vst (float* p, V4 a) { for (int i = 0; i < 4; ++i) p[i] = a.v[i]; }
+inline V4 vadd (V4 a, V4 b) { return { { a.v[0] + b.v[0], a.v[1] + b.v[1], a.v[2] + b.v[2], a.v[3] + b.v[3] } }; }
+inline V4 vsub (V4 a, V4 b) { return { { a.v[0] - b.v[0], a.v[1] - b.v[1], a.v[2] - b.v[2], a.v[3] - b.v[3] } }; }
+inline V4 vmul (V4 a, V4 b) { return { { a.v[0] * b.v[0], a.v[1] * b.v[1], a.v[2] * b.v[2], a.v[3] * b.v[3] } }; }
+inline V4 vpack (float a, float b) { return { { a, b, 0.f, 0.f } }; }
+inline float vlane0 (V4 v) { return v.v[0]; }
+inline float vlane1 (V4 v) { return v.v[1]; }
+#endif
+struct BiqP
+{
+    alignas(16) float b0[4] = { 1, 1, 1, 1 }, b1[4] = {}, b2[4] = {}, a1[4] = {}, a2[4] = {}, z1[4] = {}, z2[4] = {};
+    void setAll (const Biq& q) { for (int l = 0; l < 4; ++l) { b0[l] = q.b0; b1[l] = q.b1; b2[l] = q.b2; a1[l] = q.a1; a2[l] = q.a2; } }
+    void reset() { for (int l = 0; l < 4; ++l) z1[l] = z2[l] = 0.f; }
+    inline V4 run (V4 x)
+    {
+        const V4 y = vadd (vmul (vld (b0), x), vld (z1));
+        vst (z1, vadd (vsub (vmul (vld (b1), x), vmul (vld (a1), y)), vld (z2)));
+        vst (z2, vsub (vmul (vld (b2), x), vmul (vld (a2), y)));
+        return y;
+    }
+};
+struct SplitP
+{
+    std::array<BiqP, 4> lp, hp; int n = 2; float sign = 1.f; bool first = false;
+    void setup (float fc, float fs, int sl)
+    {
+        Split t; t.setup (fc, fs, sl); n = t.n; sign = t.sign; first = t.first;
+        for (int i = 0; i < 4; ++i) { lp[(size_t) i].setAll (t.lp[(size_t) i]); hp[(size_t) i].setAll (t.hp[(size_t) i]); }
+    }
+    void reset() { for (auto& f : lp) f.reset(); for (auto& f : hp) f.reset(); }
+    inline void run (V4 x, V4& lo, V4& hi)
+    {
+        if (first) { lo = lp[0].run (x); hi = vsub (x, lo); return; }
+        V4 a = x, b = x; for (int i = 0; i < n; ++i) { a = lp[(size_t) i].run (a); b = hp[(size_t) i].run (b); }
+        lo = a; hi = sign < 0.f ? vsub (vpack (0.f, 0.f), b) : b;
+    }
+};
+
 // ---------------------------------------------------------------- styles
 enum Family { Std, FxBlur, FxCrumble, FxWavefold, FxFlip, FxWreck };
 // Each style: drive-100 % input gain (dB), waveshaper hardness p and bias b (v/(1+|v|^p)^(1/p)), output compensation (dB) and a 11-band voicing EQ (dB) at 31.5,63,125,250,500,1k,2k,4k,8k,12k,16k Hz.
@@ -232,27 +284,35 @@ struct Core
     float fs = 48000.f; Params P; int curSlope = -1; float envA = 0.01f, envR = 0.0001f;
     struct Chan
     {
-        std::array<Split, kMaxBands - 1> sp;                                        // crossover splitters
-        std::array<std::array<Split, kMaxBands - 1>, kMaxBands> comp;               // phase compensation (band j passes the all-pass of crossovers after it)
         std::array<Shaper, kMaxBands> sh;
     };
     std::array<Chan, 2> ch;
     std::array<PairF, kMaxBands> pf;
+    std::array<SplitP, kMaxBands - 1> sp;                                          // crossover splitters (both channels)
+    std::array<std::array<SplitP, kMaxBands - 1>, kMaxBands> comp;                 // phase compensation (band j passes the all-pass of crossovers after it)
 
     void prepare (float sampleRate) { shapeTables().build(); fs = sampleRate; curSlope = -1; envA = 1.f - std::exp (-1.f / (0.002f * fs)); envR = 1.f - std::exp (-1.f / (0.15f * fs)); for (auto& c : ch) for (auto& s : c.sh) s.prepare (fs); for (auto& q : pf) q.clearAll(); update(); reset(); }
-    void reset() { for (auto& c : ch) { for (auto& s : c.sp) s.reset(); for (auto& a : c.comp) for (auto& s : a) s.reset(); for (auto& s : c.sh) s.reset(); } for (auto& q : pf) q.resetState(); }
+    void reset() { for (auto& s : sp) s.reset(); for (auto& a : comp) for (auto& s : a) s.reset(); for (auto& c : ch) { for (auto& s : c.sh) s.reset(); } for (auto& q : pf) q.resetState(); }
     void setParams (const Params& p) { P = p; update(); }
     float lvG[kMaxBands][4] = {};
+    bool gatedNow[kMaxBands] = {}, prevGated[kMaxBands] = {};   // muted, or another band is soloed: nothing is computed for the band, its filters restart when it comes back
+    void resetBand (int j)
+    {
+        for (auto& c : ch) c.sh[(size_t) j].reset();
+        pf[(size_t) j].resetState(); for (auto& q : comp[(size_t) j]) q.reset();
+    }
 
     void update()
     {
         const int nb = std::max (1, std::min (P.nBands, kMaxBands));
+        for (int m = 0; m < nb - 1; ++m) { sp[(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); for (int j = 0; j < kMaxBands; ++j) comp[(size_t) j][(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); }
         for (auto& c : ch)
         {
-            for (int m = 0; m < nb - 1; ++m) { c.sp[(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); for (int j = 0; j < kMaxBands; ++j) c.comp[(size_t) j][(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); }
             for (int b = 0; b < nb; ++b) setupTone (pf[(size_t) b], (int) (&c - &ch[0]), P.band[(size_t) b].set[(size_t) setIndex (P.band[(size_t) b], (int) (&c - &ch[0]))]);
         }
         for (int b = 0; b < nb; ++b) pf[(size_t) b].rebuild();
+        { bool anySolo = false; for (int b = 0; b < nb; ++b) anySolo = anySolo || P.band[(size_t) b].solo;
+          for (int b = 0; b < kMaxBands; ++b) { const bool g = b < nb && (P.band[(size_t) b].mute || (anySolo && ! P.band[(size_t) b].solo)); gatedNow[b] = g; if (! g && prevGated[b]) resetBand (b); prevGated[b] = g; } }
         for (int b = 0; b < kMaxBands; ++b) for (int k = 0; k < 4; ++k) lvG[b][k] = std::pow (10.f, P.band[(size_t) b].set[(size_t) k].levelDb / 20.f);
     }
     // filters of one band and channel (lane): voicing peaks of the style, high-pass and tone; a filter with no effect is switched off
@@ -377,7 +437,7 @@ struct Core
     void process (float* l, float* r, int n)
     {
         const int nb = std::max (1, std::min (P.nBands, kMaxBands));
-        bool anySolo = false; for (int j = 0; j < nb; ++j) anySolo = anySolo || P.band[(size_t) j].solo;
+
         const float ig = std::pow (10.f, P.inGainDb / 20.f), og = std::pow (10.f, P.outGainDb / 20.f), ig2 = std::pow (10.f, P.inGain2Db / 20.f), og2 = std::pow (10.f, P.outGain2Db / 20.f);
         auto panGains = [] (float p, float& gl, float& gr) { gl = p > 0.f ? 1.f - p : 1.f; gr = p < 0.f ? 1.f + p : 1.f; };
         float igl, igr, ogl, ogr; panGains (P.inPan, igl, igr); panGains (P.outPan, ogl, ogr);
@@ -389,23 +449,23 @@ struct Core
             float in[2] = { dryL, dryR }, out[2] = { 0, 0 };
             applyGain (P.gmode, ig, ig2, igl, igr, in[0], in[1]);
             if (P.ms) { const float m = 0.5f * (in[0] + in[1]), s = 0.5f * (in[0] - in[1]); in[0] = m; in[1] = s; }
-            float sg[2][kMaxBands];
-            for (int c = 0; c < 2; ++c)
+            V4 sgv[kMaxBands]; V4 rest = vpack (in[0], in[1]);
+            for (int j = 0; j < nb; ++j)
             {
-                auto& C = ch[(size_t) c]; float rest = in[c];
-                for (int j = 0; j < nb; ++j)
-                {
-                    if (j < nb - 1) { float lo, hi; C.sp[(size_t) j].run (rest, lo, hi); sg[c][j] = lo; rest = hi; } else sg[c][j] = rest;
-                }
+                if (j < nb - 1) { V4 lo, hi; sp[(size_t) j].run (rest, lo, hi); sgv[j] = lo; rest = hi; } else sgv[j] = rest;
             }
             for (int j = 0; j < nb; ++j)
             {
+                if (gatedNow[j]) continue;
                 const auto& bp = P.band[(size_t) j];
-                float v[2] = { sg[0][j], sg[1][j] };
+                float v[2] = { vlane0 (sgv[j]), vlane1 (sgv[j]) };
                 bandPair (j, bp, v[0], v[1]);
-                for (int c = 0; c < 2; ++c)
-                    for (int m = j + 1; m < nb - 1; ++m) { float lo, hi; ch[(size_t) c].comp[(size_t) j][(size_t) m].run (v[c], lo, hi); v[c] = lo + hi; }   // all-pass of the crossovers above
-                if (bp.mute || (anySolo && ! bp.solo)) continue;
+                if (j + 1 < nb - 1)
+                {
+                    V4 w = vpack (v[0], v[1]);
+                    for (int m = j + 1; m < nb - 1; ++m) { V4 lo, hi; comp[(size_t) j][(size_t) m].run (w, lo, hi); w = vadd (lo, hi); }   // all-pass of the crossovers above
+                    v[0] = vlane0 (w); v[1] = vlane1 (w);
+                }
                 for (int c = 0; c < 2; ++c) out[c] += v[c] * pgA[j][c];
             }
             if (P.ms) { const float L = out[0] + out[1], R = out[0] - out[1]; out[0] = L; out[1] = R; }
