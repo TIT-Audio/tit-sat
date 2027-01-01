@@ -25,9 +25,9 @@ struct Biq
     void setLP2 (float fc, float fs, float q) { const float w = 2.f * kPi * fc / fs, c = std::cos (w), al = std::sin (w) / (2.f * q), n = 1.f / (1.f + al); b0 = b2 = (1.f - c) * 0.5f * n; b1 = (1.f - c) * n; a1 = -2.f * c * n; a2 = (1.f - al) * n; }
     void setHP2 (float fc, float fs, float q) { const float w = 2.f * kPi * fc / fs, c = std::cos (w), al = std::sin (w) / (2.f * q), n = 1.f / (1.f + al); b0 = b2 = (1.f + c) * 0.5f * n; b1 = -(1.f + c) * n; a1 = -2.f * c * n; a2 = (1.f - al) * n; }
     void setPeak (float fc, float fs, float q, float db) { const float A = std::pow (10.f, db / 40.f), w = 2.f * kPi * fc / fs, c = std::cos (w), al = std::sin (w) / (2.f * q), n = 1.f / (1.f + al / A); b0 = (1.f + al * A) * n; b1 = -2.f * c * n; b2 = (1.f - al * A) * n; a1 = b1; a2 = (1.f - al / A) * n; }
-    void setLowShelf (float fc, float fs, float db) { const float A = std::pow (10.f, db / 40.f), w = 2.f * kPi * fc / fs, c = std::cos (w), s = std::sin (w), al = s / 2.f * std::sqrt (2.f), sq = 2.f * std::sqrt (A) * al, n = 1.f / ((A + 1.f) + (A - 1.f) * c + sq);
+    void setLowShelf (float fc, float fs, float db, float q = 0.70710678f) { const float A = std::pow (10.f, db / 40.f), w = 2.f * kPi * fc / fs, c = std::cos (w), s = std::sin (w), al = s / (2.f * q), sq = 2.f * std::sqrt (A) * al, n = 1.f / ((A + 1.f) + (A - 1.f) * c + sq);
         b0 = A * ((A + 1.f) - (A - 1.f) * c + sq) * n; b1 = 2.f * A * ((A - 1.f) - (A + 1.f) * c) * n; b2 = A * ((A + 1.f) - (A - 1.f) * c - sq) * n; a1 = -2.f * ((A - 1.f) + (A + 1.f) * c) * n; a2 = ((A + 1.f) + (A - 1.f) * c - sq) * n; }
-    void setHighShelf (float fc, float fs, float db) { const float A = std::pow (10.f, db / 40.f), w = 2.f * kPi * fc / fs, c = std::cos (w), s = std::sin (w), al = s / 2.f * std::sqrt (2.f), sq = 2.f * std::sqrt (A) * al, n = 1.f / ((A + 1.f) - (A - 1.f) * c + sq);
+    void setHighShelf (float fc, float fs, float db, float q = 0.70710678f) { const float A = std::pow (10.f, db / 40.f), w = 2.f * kPi * fc / fs, c = std::cos (w), s = std::sin (w), al = s / (2.f * q), sq = 2.f * std::sqrt (A) * al, n = 1.f / ((A + 1.f) - (A - 1.f) * c + sq);
         b0 = A * ((A + 1.f) + (A - 1.f) * c + sq) * n; b1 = -2.f * A * ((A - 1.f) + (A + 1.f) * c) * n; b2 = A * ((A + 1.f) + (A - 1.f) * c - sq) * n; a1 = 2.f * ((A - 1.f) - (A + 1.f) * c) * n; a2 = ((A + 1.f) - (A - 1.f) * c - sq) * n; }
 };
 
@@ -146,8 +146,8 @@ struct Core
     }
     void setupTone (Shaper& s, const BandParams& b) const
     {
-        s.toneF[0].setLowShelf (120.f, fs, b.tone[0]); s.toneF[1].setPeak (1000.f, fs, 0.7f, b.tone[1]);
-        s.toneF[2].setHighShelf (4000.f, fs, b.tone[2]); s.toneF[3].setHighShelf (9000.f, fs, b.tone[3]);
+        s.toneF[0].setLowShelf (119.f, fs, b.tone[0], 0.465f); s.toneF[1].setPeak (600.f, fs, 0.335f, b.tone[1]);
+        s.toneF[2].setHighShelf (2504.f, fs, b.tone[2], 0.549f); s.toneF[3].setHighShelf (6992.f, fs, b.tone[3], 0.695f);
     }
 
     // one band, one sample

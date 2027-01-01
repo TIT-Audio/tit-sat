@@ -34,10 +34,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
         p.push_back (std::make_unique<AudioParameterFloat> (id ("fbAmt"), nm + "Feedback", NormalisableRange<float> (0.f, 1.f, 0.001f), 0.f));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("fbFreq"), nm + "Feedback freq", NormalisableRange<float> (20.f, 5000.f, 0.f, 0.4f), 200.f));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("dyn"), nm + "Dynamics", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
-        p.push_back (dbp (bandId (b, "bass").toRawUTF8(), (nm + "Bass").toRawUTF8(), -12.f, 12.f, 0.f));
-        p.push_back (dbp (bandId (b, "mid").toRawUTF8(), (nm + "Mid").toRawUTF8(), -12.f, 12.f, 0.f));
-        p.push_back (dbp (bandId (b, "treble").toRawUTF8(), (nm + "Treble").toRawUTF8(), -12.f, 12.f, 0.f));
-        p.push_back (dbp (bandId (b, "presence").toRawUTF8(), (nm + "Presence").toRawUTF8(), -12.f, 12.f, 0.f));
+        p.push_back (dbp (bandId (b, "bass").toRawUTF8(), (nm + "Bass").toRawUTF8(), -24.f, 24.f, 0.f));
+        p.push_back (dbp (bandId (b, "mid").toRawUTF8(), (nm + "Mid").toRawUTF8(), -24.f, 24.f, 0.f));
+        p.push_back (dbp (bandId (b, "treble").toRawUTF8(), (nm + "Treble").toRawUTF8(), -24.f, 24.f, 0.f));
+        p.push_back (dbp (bandId (b, "presence").toRawUTF8(), (nm + "Presence").toRawUTF8(), -24.f, 24.f, 0.f));
         p.push_back (dbp (bandId (b, "level").toRawUTF8(), (nm + "Level").toRawUTF8(), -48.f, 36.f, 0.f));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("pan"), nm + "Pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
     }
