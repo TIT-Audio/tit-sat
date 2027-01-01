@@ -53,7 +53,7 @@ TitSatProcessor::TitSatProcessor()
       apvts (*this, nullptr, "TITSAT", layout()) {}
 
 // oversampling idx: 0 = off, 1..4 = 2x..16x. Nothing is allocated here: prepareToPlay made every object already.
-void TitSatProcessor::applyOversampling (int idx)
+void TitSatProcessor::applyOversampling (int idx, bool fromAudio)
 {
     idx = juce::jlimit (0, 4, idx); osNow = idx; core = &cores[(size_t) idx];
     core->reset();
@@ -63,7 +63,7 @@ void TitSatProcessor::applyOversampling (int idx)
     dryDelay.reset(); dryDelay.setDelay ((float) linLatency);
     for (auto& cv : linConv) cv.reset();
     kernelsValid = false;
-    setLatencySamples (linNow ? linLatency : osLatency);
+    if (fromAudio) reportLatency (linNow ? linLatency : osLatency); else setLatencySamples (linNow ? linLatency : osLatency);
 }
 
 void TitSatProcessor::prepareToPlay (double sr, int b)
@@ -79,8 +79,9 @@ void TitSatProcessor::prepareToPlay (double sr, int b)
     juce::dsp::ProcessSpec spec { fs, (juce::uint32) block, 2 };
     for (int j = 0; j < titsat::kMaxBands; ++j) { linConv[(size_t) j].reset(); bandBuf[(size_t) j].setSize (2, block, false, true, true); }
     xBuf.setSize (2, block, false, true, true); dryBuf.setSize (2, block, false, true, true); sumBuf.setSize (2, block, false, true, true);
-    dryDelay.prepare (spec); agIn = agOut = 0.0; agGain = 1.f; linNow = false;
-    applyOversampling ((int) apvts.getRawParameterValue ("hq")->load());
+    dryDelay.prepare (spec); agIn = agOut = 0.0; agGain = 1.f;
+    linNow = apvts.getRawParameterValue ("linear")->load() > 0.5f;   // start in the state the host will ask for, so no latency change is needed while playing
+    applyOversampling ((int) apvts.getRawParameterValue ("hq")->load(), false);
 }
 
 titsat::Params TitSatProcessor::currentParams (float) const
@@ -143,11 +144,11 @@ void TitSatProcessor::updateKernels (const titsat::Params& p)
     }
 }
 
-void TitSatProcessor::processLinear (juce::AudioBuffer<float>& b, int n, int nc, const titsat::Params& p)
+void TitSatProcessor::processLinear (juce::AudioBuffer<float>& b, int off, int n, int nc, const titsat::Params& p)
 {
     const int nb = juce::jlimit (1, titsat::kMaxBands, p.nBands);
     sinceDesign = juce::jmin (sinceDesign + n, 1 << 20); updateKernels (p);
-    for (int c = 0; c < 2; ++c) { const int sc = juce::jmin (c, nc - 1); xBuf.copyFrom (c, 0, b, sc, 0, n); dryBuf.copyFrom (c, 0, b, sc, 0, n); }
+    for (int c = 0; c < 2; ++c) { const int sc = juce::jmin (c, nc - 1); xBuf.copyFrom (c, 0, b, sc, off, n); dryBuf.copyFrom (c, 0, b, sc, off, n); }
     // dry path delayed by the same latency as the wet path
     for (int c = 0; c < 2; ++c) { auto* d = dryBuf.getWritePointer (c); for (int i = 0; i < n; ++i) { dryDelay.pushSample (c, d[i]); d[i] = dryDelay.popSample (c); } }
     core->inStage (xBuf.getWritePointer (0), xBuf.getWritePointer (1), n);
@@ -169,7 +170,7 @@ void TitSatProcessor::processLinear (juce::AudioBuffer<float>& b, int n, int nc,
         for (int c = 0; c < 2; ++c) sumBuf.addFrom (c, 0, bb, c, 0, n);
     }
     core->outStage (sumBuf.getWritePointer (0), sumBuf.getWritePointer (1), dryBuf.getReadPointer (0), dryBuf.getReadPointer (1), n);
-    for (int c = 0; c < nc; ++c) b.copyFrom (c, 0, sumBuf, c, 0, n);
+    for (int c = 0; c < nc; ++c) b.copyFrom (c, off, sumBuf, c, 0, n);
 }
 
 void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&)
@@ -177,11 +178,11 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
     juce::ScopedNoDenormals nd;
     const int n = b.getNumSamples(), nc = juce::jmin (2, b.getNumChannels()); if (nc < 1 || n < 1) return;
     const int hq = (int) apvts.getRawParameterValue ("hq")->load();
-    if (hq != osNow) applyOversampling (hq);
+    if (hq != osNow) applyOversampling (hq, true);
     const auto params = currentParams (0.f);
     core->setParams (params);
-    const bool lin = apvts.getRawParameterValue ("linear")->load() > 0.5f && n <= block;
-    if (lin != linNow) { linNow = lin; dryDelay.reset(); for (auto& cv : linConv) cv.reset(); kernelsValid = false; setLatencySamples (lin ? linLatency : osLatency); }
+    const bool lin = apvts.getRawParameterValue ("linear")->load() > 0.5f;
+    if (lin != linNow) { linNow = lin; dryDelay.reset(); for (auto& cv : linConv) cv.reset(); kernelsValid = false; reportLatency (lin ? linLatency : osLatency); }
     auto feed = [&] (juce::AbstractFifo& f, std::vector<float>& bl, std::vector<float>& br)
     {
         int s1, z1, s2, z2; f.prepareToWrite (n, s1, z1, s2, z2); const float* L = b.getReadPointer (0); const float* R = b.getReadPointer (nc > 1 ? 1 : 0);
@@ -192,7 +193,7 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
     feed (preFifo, preBuf, preBufR);
     const bool ag = apvts.getRawParameterValue ("autogain")->load() > 0.5f;
     double pin = 0.0; if (ag) { for (int ch = 0; ch < nc; ++ch) { const auto* d = b.getReadPointer (ch); for (int i = 0; i < n; ++i) pin += (double) d[i] * d[i]; } pin /= (double) (n * nc); }
-    if (lin) processLinear (b, n, nc, params);
+    if (lin) { for (int off = 0; off < n; off += block) processLinear (b, off, juce::jmin (block, n - off), nc, params); }
     else if (osNow > 0)
     {
         auto& ob = *osM[osNow - 1];

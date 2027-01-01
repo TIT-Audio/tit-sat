@@ -5,7 +5,7 @@
 #include "LinConv.h"
 #include "TitSpectrum.h"
 
-class TitSatProcessor : public juce::AudioProcessor
+class TitSatProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     TitSatProcessor();
@@ -45,10 +45,14 @@ public:
     std::atomic<double> sampleRateAtomic { 48000.0 };
     juce::AbstractFifo preFifo { 65536 }, postFifo { 65536 };
     std::vector<float> preBuf = std::vector<float> (65536), preBufR = std::vector<float> (65536), postBuf = std::vector<float> (65536), postBufR = std::vector<float> (65536);
+    // latency is reported to the host from the message thread only (changing it from the audio thread can make a host restart the plugin in a loop)
+    void handleAsyncUpdate() override { const int l = pendingLatency.exchange (-1); if (l >= 0 && l != getLatencySamples()) setLatencySamples (l); }
+    void reportLatency (int l) { pendingLatency.store (l); triggerAsyncUpdate(); }
+    std::atomic<int> pendingLatency { -1 };
     static constexpr int kLinTaps = 2049, kLinDelay = 1024, kLinBlock = 256;
 private:
     titsat::Params currentParams (float fsCore) const;
-    void applyOversampling (int idx);
+    void applyOversampling (int idx, bool fromAudio);
     int abIndex = 0; juce::ValueTree abSlot[2]; bool abInit = false;
     double fs = 48000.0; int block = 512, osNow = -1;
     // oversampling (Off, 2x, 4x, 8x, 16x): everything is allocated in prepareToPlay, changing it only switches objects
@@ -58,7 +62,7 @@ private:
     // linear-phase mode: FIR band splitting at the base rate, every band oversampled on its own
     void setupLinear();
     void updateKernels (const titsat::Params& p);
-    void processLinear (juce::AudioBuffer<float>& b, int n, int nc, const titsat::Params& p);
+    void processLinear (juce::AudioBuffer<float>& b, int off, int n, int nc, const titsat::Params& p);
     std::array<titsat::LinConv, titsat::kMaxBands> linConv;
     int sinceDesign = 1 << 20; std::vector<std::complex<float>> dsA, dsB; std::vector<float> kTmp;
     std::unique_ptr<juce::dsp::Oversampling<float>> osB[titsat::kMaxBands][4];
