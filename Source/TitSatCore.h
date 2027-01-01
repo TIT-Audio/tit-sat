@@ -96,8 +96,10 @@ inline const StyleDef* styleTable()
     return t;
 }
 // drive knob -> input gain / output compensation, as fractions of the drive-100 % value (measured on one style, assumed for all)
-inline float driveCurveG (float d) { static const float k[5] = { 0.f, 0.083f, 0.346f, 0.681f, 1.f }; d = std::max (0.f, std::min (1.f, d)) * 4.f; const int i = std::min (3, (int) d); return k[i] + (k[i + 1] - k[i]) * (d - (float) i); }
-inline float driveCurveO (float d) { static const float k[5] = { 0.f, 0.05f, 0.48f, 0.92f, 1.f }; d = std::max (0.f, std::min (1.f, d)) * 4.f; const int i = std::min (3, (int) d); return k[i] + (k[i + 1] - k[i]) * (d - (float) i); }
+// at drive 0 the measured unit still has -2.3 dB of input gain and +3.7 dB of output gain
+constexpr float kG0 = -2.3f, kO0 = 3.7f;
+inline float driveCurveG (float d) { static const float k[5] = { 0.f, 0.159f, 0.401f, 0.708f, 1.f }; d = std::max (0.f, std::min (1.f, d)) * 4.f; const int i = std::min (3, (int) d); return k[i] + (k[i + 1] - k[i]) * (d - (float) i); }
+inline float driveCurveO (float d) { static const float k[5] = { 0.f, 0.234f, 0.583f, 0.938f, 1.f }; d = std::max (0.f, std::min (1.f, d)) * 4.f; const int i = std::min (3, (int) d); return k[i] + (k[i + 1] - k[i]) * (d - (float) i); }
 // menu grouping, in the order of the style list
 inline const char* styleGroup (int i) { return i < 4 ? "Tube" : i < 8 ? "Tape" : i < 17 ? "Amp" : i < 20 ? "Saturation" : i < 23 ? "Transformer" : "FX"; }
 constexpr int kDefaultStyle = 6;   // Warm Tape
@@ -144,7 +146,7 @@ inline float shape (const StyleDef& s, float v)
 
 struct Core
 {
-    float fs = 48000.f; Params P; int curSlope = -1;
+    float fs = 48000.f; Params P; int curSlope = -1; float envA = 0.01f, envR = 0.0001f;
     struct Chan
     {
         std::array<Split, kMaxBands - 1> sp;                                        // crossover splitters
@@ -153,7 +155,7 @@ struct Core
     };
     std::array<Chan, 2> ch;
 
-    void prepare (float sampleRate) { fs = sampleRate; curSlope = -1; for (auto& c : ch) for (auto& s : c.sh) s.prepare (fs); update(); reset(); }
+    void prepare (float sampleRate) { fs = sampleRate; curSlope = -1; envA = 1.f - std::exp (-1.f / (0.002f * fs)); envR = 1.f - std::exp (-1.f / (0.15f * fs)); for (auto& c : ch) for (auto& s : c.sh) s.prepare (fs); update(); reset(); }
     void reset() { for (auto& c : ch) { for (auto& s : c.sp) s.reset(); for (auto& a : c.comp) for (auto& s : a) s.reset(); for (auto& s : c.sh) s.reset(); } }
     void setParams (const Params& p) { P = p; update(); }
 
@@ -184,17 +186,24 @@ struct Core
         if (! b.on) return x;
         const StyleDef& sd = styleTable()[std::max (0, std::min (b.style, kNumStyles - 1))];
         // dynamics: gate/expander (<0) or compressor (>0) on the band input, before the distortion
-        const float ax = std::fabs (x); s.env += (ax > s.env ? 0.01f : 0.0005f) * (ax - s.env);
+        // measured behaviour: dyn>0 lifts levels below ~-10.5 dB towards it (upward compression, ratio 1/(1-dyn), up to +37 dB x dyn);
+        // dyn<0 expands levels below ~-13 dB (ratio 1+|dyn|, down to -35 dB x |dyn|); fast attack, ~150 ms release
+        const float ax = std::fabs (x); s.env += (ax > s.env ? envA : envR) * (ax - s.env);
         float dynG = 1.f;
-        if (b.dyn > 0.f) { const float thr = 0.2f, r = 1.f + 9.f * b.dyn; if (s.env > thr) dynG = std::pow (s.env / thr, 1.f / r - 1.f); }
-        else if (b.dyn < 0.f) { const float thr = 0.05f * (-b.dyn) * 4.f; if (s.env < thr && s.env > 1e-6f) dynG = std::pow (s.env / thr, 1.f + 2.f * (-b.dyn)); }
+        if (b.dyn != 0.f)
+        {
+            const float lvl = 20.f * std::log10 (s.env + 1e-9f); float gdb = 0.f;
+            if (b.dyn > 0.f) { const float T = -10.5f; if (lvl < T) gdb = std::min (37.f * b.dyn, (T - lvl) * b.dyn); }
+            else { const float T = -13.f, d = -b.dyn; if (lvl < T) gdb = -std::min (35.f * d, (T - lvl) * d); }
+            dynG = std::pow (10.f, gdb / 20.f);
+        }
         // feedback: delayed processed signal into the input
         const int dn = (int) s.dl.size(); const float dsm = std::max (2.f, std::min (fs / std::max (20.f, b.fbFreq), (float) dn - 2.f));
         float rp = (float) s.wp - dsm; while (rp < 0.f) rp += (float) dn; const int i0 = (int) rp, i1 = (i0 + 1) % dn; const float fr = rp - (float) i0;
         const float fbv = s.dl[(size_t) i0] * (1.f - fr) + s.dl[(size_t) i1] * fr;
-        const float in = x * dynG + fbv * b.fbAmt * 0.9f;
+        const float in = x * dynG + fbv * b.fbAmt * -0.62f;
         const float dr = std::max (0.f, std::min (1.f, b.drive * (chan == 0 ? 1.f - std::max (0.f, b.drivePan) : 1.f + std::min (0.f, b.drivePan))));
-        const float g = std::pow (10.f, sd.gDb * driveCurveG (dr) / 20.f), og = std::pow (10.f, sd.outDb * driveCurveO (dr) / 20.f);
+        const float g = std::pow (10.f, (kG0 + (sd.gDb - kG0) * driveCurveG (dr)) / 20.f), og = std::pow (10.f, (kO0 + (sd.outDb - kO0) * driveCurveO (dr)) / 20.f);
         float y = shape (sd, in * g) * og;
         for (int i = 0; i < 11; ++i) if (s.eqOn[i]) y = s.eq[i].run (y);
         y = s.dcHp.run (y); for (auto& f : s.toneF) y = f.run (y);
