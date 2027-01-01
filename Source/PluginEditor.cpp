@@ -15,7 +15,7 @@ juce::Rectangle<float> TitSatEditor::Display::levelHandle (int b) const
     const float cx = 0.5f * (x0 + x1), y = dbToY (ed.param (TitSatProcessor::bandId (b, "level")));
     return { cx - 16.f, y - 5.f, 32.f, 10.f };
 }
-juce::Rectangle<float> TitSatEditor::Display::slopeIcon (int x) const { return { (float) x - 10.f, (float) getHeight() * 0.42f - 8.f, 20.f, 16.f }; }
+juce::Rectangle<float> TitSatEditor::Display::slopeIcon (int x) const { return { juce::jlimit (0.f, (float) getWidth() - 20.f, (float) x - 10.f), (float) getHeight() * 0.42f - 8.f, 20.f, 16.f }; }
 juce::Rectangle<float> TitSatEditor::Display::soloBtn (int x) const { return { (float) x + 3.f, 4.f, 14.f, 14.f }; }
 juce::Rectangle<float> TitSatEditor::Display::muteBtn (int x) const { return { (float) x + 3.f, 20.f, 14.f, 14.f }; }
 
@@ -56,13 +56,8 @@ void TitSatEditor::Display::paint (juce::Graphics& g)
 void TitSatEditor::Display::mouseDown (const juce::MouseEvent& e)
 {
     const int nb = (int) ed.param ("bands"); const auto p = e.position; drag = None;
-    for (int i = 0; i < nb - 1; ++i) if (slopeIcon ((int) xoverX (i)).contains (p))
-    {
-        juce::PopupMenu m; const int cur = (int) ed.param ("slope" + juce::String (i + 1)); const char* nm[] = { "6 dB/oct", "12 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct" };
-        for (int k = 0; k < 5; ++k) m.addItem (k + 1, nm[k], true, k == cur);
-        m.showMenuAsync (juce::PopupMenu::Options(), [this, i] (int res) { if (res > 0) ed.setParam ("slope" + juce::String (i + 1), (float) (res - 1)); repaint(); });
-        return;
-    }
+    iconPress = false; moved = false;
+    for (int i = 0; i < nb - 1; ++i) if (slopeIcon ((int) xoverX (i)).expanded (2.f).contains (p)) { drag = Cross; dragIdx = i; iconPress = true; return; }
     for (int b = 0; b < nb; ++b)
     {
         const float x0 = b == 0 ? 0.f : xoverX (b - 1);
@@ -70,7 +65,7 @@ void TitSatEditor::Display::mouseDown (const juce::MouseEvent& e)
         if (muteBtn ((int) x0).contains (p)) { const auto id = TitSatProcessor::bandId (b, "mute"); ed.setParam (id, ed.param (id) > 0.5f ? 0.f : 1.f); return; }
         if (levelHandle (b).expanded (4.f).contains (p)) { drag = Level; dragIdx = b; ed.selectBand (b); return; }
     }
-    for (int i = 0; i < nb - 1; ++i) if (std::abs (p.x - xoverX (i)) < 5.f) { drag = Cross; dragIdx = i; return; }
+    for (int i = 0; i < nb - 1; ++i) if (std::abs (p.x - xoverX (i)) < 9.f) { drag = Cross; dragIdx = i; return; }
     if (p.y < 0.3f * (float) getHeight() && nb < titsat::kMaxBands) { if (ed.proc.addBandAt (xToF (p.x))) { ed.selectBand (bandAt (p.x)); } return; }
     ed.selectBand (bandAt (p.x));
 }
@@ -79,15 +74,28 @@ void TitSatEditor::Display::mouseDrag (const juce::MouseEvent& e)
     const int nb = (int) ed.param ("bands");
     if (drag == Cross)
     {
-        const float lo = dragIdx == 0 ? 20.f : ed.param ("xover" + juce::String (dragIdx)) * 1.05f, hi = dragIdx == nb - 2 ? 20000.f : ed.param ("xover" + juce::String (dragIdx + 2)) / 1.05f;
+        moved = true;
+        const float lo = dragIdx == 0 ? 40.f : ed.param ("xover" + juce::String (dragIdx)) * 1.05f, hi = dragIdx == nb - 2 ? 14000.f : ed.param ("xover" + juce::String (dragIdx + 2)) / 1.05f;
         ed.setParam ("xover" + juce::String (dragIdx + 1), juce::jlimit (lo, hi, xToF (e.position.x)));
     }
     else if (drag == Level) ed.setParam (TitSatProcessor::bandId (dragIdx, "level"), yToDb (e.position.y));
     repaint();
 }
+void TitSatEditor::Display::mouseUp (const juce::MouseEvent&)
+{
+    if (drag == Cross && iconPress && ! moved)
+    {
+        const int i = dragIdx; juce::PopupMenu m; const int cur = (int) ed.param ("slope" + juce::String (i + 1)); const char* nm[] = { "6 dB/oct", "12 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct" };
+        for (int k = 0; k < 5; ++k) m.addItem (k + 1, nm[k], true, k == cur);
+        m.showMenuAsync (juce::PopupMenu::Options(), [this, i] (int res) { if (res > 0) ed.setParam ("slope" + juce::String (i + 1), (float) (res - 1)); repaint(); });
+    }
+    drag = None; iconPress = false;
+}
 void TitSatEditor::Display::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const int nb = (int) ed.param ("bands");
+    for (int i = 0; i < nb - 1; ++i) if (slopeIcon ((int) xoverX (i)).expanded (2.f).contains (e.position) || std::abs (e.position.x - xoverX (i)) < 9.f)
+    { ed.setParam ("xover" + juce::String (i + 1), 40.f * std::pow (14000.f / 40.f, (float) (i + 1) / (float) nb)); repaint(); return; }
     for (int b = 0; b < nb; ++b) if (levelHandle (b).expanded (4.f).contains (e.position)) { ed.setParam (TitSatProcessor::bandId (b, "level"), 0.f); repaint(); }
 }
 
@@ -135,7 +143,7 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     for (auto* b : { &aBtn, &bBtn, &copyBtn, &presetBtn }) content.addAndMakeVisible (b);
     aBtn.onClick = [this] { proc.selectAB (0); selectBand (sel); syncAB(); }; bBtn.onClick = [this] { proc.selectAB (1); selectBand (sel); syncAB(); };
     copyBtn.onClick = [this] { proc.copyToOther(); }; presetBtn.onClick = [this] { showPresetMenu(); }; syncAB();
-    for (auto* b : { &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn }) content.addAndMakeVisible (b);
+    for (auto* b : { &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
     onBtn.setClickingTogglesState (true); msBtn.setClickingTogglesState (true);
     styleBtn.onClick = [this] { showStyleMenu(); };
     removeBtn.onClick = [this] { proc.removeBand (sel); selectBand (sel); };
@@ -147,6 +155,8 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&hqBtn), [this] (int r) { if (r > 0) setParam ("hq", (float) (r - 1)); });
     };
     msA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "ms", msBtn);
+    agBtn.setClickingTogglesState (true); agBtn.setTooltip ("Auto gain: the output keeps the same loudness as the input");
+    agA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "autogain", agBtn);
     linA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "linear", linBtn);
     addKnob (inGain, "inGain", "INPUT"); addKnob (inPan, "inPan", "IN PAN"); addKnob (outGain, "outGain", "OUTPUT"); addKnob (outPan, "outPan", "OUT PAN"); addKnob (gmix, "mix", "MIX");
     selectBand (0); startTimerHz (20);
@@ -235,7 +245,7 @@ void TitSatEditor::resized()
     for (Knob* k : { &bass, &mid, &treble, &presence }) place (*k, s.removeFromLeft (cw * 2 / 4 + 10));
     place (level, s.removeFromLeft (cw));
     auto gb = bar.reduced (8, 4); auto row1 = gb.removeFromTop (26);
-    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); msBtn.setBounds (row1.removeFromLeft (60).reduced (2));
+    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); msBtn.setBounds (row1.removeFromLeft (60).reduced (2)); agBtn.setBounds (row1.removeFromLeft (100).reduced (2));
     const int gw = gb.getWidth() / 5;
     place (inGain, gb.removeFromLeft (gw)); place (inPan, gb.removeFromLeft (gw)); place (gmix, gb.removeFromLeft (gw)); place (outPan, gb.removeFromLeft (gw)); place (outGain, gb.removeFromLeft (gw));
 }

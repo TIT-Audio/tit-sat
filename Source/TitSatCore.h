@@ -122,8 +122,8 @@ struct Params
 // ---------------------------------------------------------------- per band, per channel state
 struct Shaper
 {
-    Biq dcHp, toneF[4], pre, post, eq[11]; bool eqOn[11] = {}; int eqStyle = -1; std::vector<float> dl; int wp = 0; float fbState = 0.f, env = 0.f, smudgeA[4] = { 0, 0, 0, 0 }, hold = 0.f, bq = 0.f; int ctr = 0; float lastOut = 0.f;
-    void prepare (float fs) { eqStyle = -1; dcHp.setHP1 (8.f, fs); dl.assign ((size_t) (fs / 20.f) + 4, 0.f); wp = 0; }
+    Biq dcHp, toneF[4], pre, post, eq[11]; bool eqOn[11] = {}; int eqStyle = -1; std::vector<float> dl; int wp = 0; float lastDr = -1.f, gc = 1.f, ogc = 1.f; int lastSt = -1; bool fbCleared = false; float fbState = 0.f, env = 0.f, smudgeA[4] = { 0, 0, 0, 0 }, hold = 0.f, bq = 0.f; int ctr = 0; float lastOut = 0.f;
+    void prepare (float fs) { eqStyle = -1; lastSt = -1; fbCleared = false; dcHp.setHP1 (8.f, fs); dl.assign ((size_t) (fs / 20.f) + 4, 0.f); wp = 0; }
     void reset() { dcHp.reset(); for (auto& f : toneF) f.reset(); for (auto& f : eq) f.reset(); pre.reset(); post.reset(); std::fill (dl.begin(), dl.end(), 0.f); fbState = env = hold = bq = lastOut = 0.f; ctr = 0; for (auto& a : smudgeA) a = 0.f; }
 };
 
@@ -134,6 +134,12 @@ inline float softSat (float v, float p)
     const float t = p * std::log (m); if (t > 30.f) return v > 0.f ? 1.f : -1.f;
     return v / std::exp (std::log1p (std::exp (t)) / p);
 }
+// lookup tables of the standard (memoryless) styles: |v| up to 16, step 1/256; beyond that the exact formula is used
+struct ShapeTables
+{
+    static constexpr int half = 16 * 256; std::vector<float> t[64]; bool built = false;
+    void build();
+};
 inline float shape (const StyleDef& s, float v)
 {
     switch (s.fam)
@@ -142,6 +148,26 @@ inline float shape (const StyleDef& s, float v)
         case Rectify:  return std::tanh (std::fabs (v) * 1.2f);
         default:       return softSat (v + s.bias, s.p) - softSat (s.bias, s.p);
     }
+}
+inline ShapeTables& shapeTables() { static ShapeTables t; return t; }
+inline void ShapeTables::build()
+{
+    if (built) return;
+    for (int k = 0; k < kNumStyles; ++k)
+    {
+        const StyleDef& d = styleTable()[k]; if (d.fam != Std) continue;
+        t[k].assign ((size_t) (2 * half + 2), 0.f);
+        for (int i = 0; i <= 2 * half + 1; ++i) t[k][(size_t) i] = shape (d, (float) (i - half) / 256.f);
+    }
+    built = true;
+}
+inline float shapeFast (int style, const StyleDef& d, float v)
+{
+    if (d.fam != Std) return shape (d, v);
+    const float u = v * 256.f + (float) ShapeTables::half;
+    if (! (u > 0.f && u < (float) (2 * ShapeTables::half))) return shape (d, v);
+    const int i = (int) u; const float fr = u - (float) i; const auto& t = shapeTables().t[style];
+    return t[(size_t) i] + (t[(size_t) i + 1] - t[(size_t) i]) * fr;
 }
 
 struct Core
@@ -155,7 +181,7 @@ struct Core
     };
     std::array<Chan, 2> ch;
 
-    void prepare (float sampleRate) { fs = sampleRate; curSlope = -1; envA = 1.f - std::exp (-1.f / (0.002f * fs)); envR = 1.f - std::exp (-1.f / (0.15f * fs)); for (auto& c : ch) for (auto& s : c.sh) s.prepare (fs); update(); reset(); }
+    void prepare (float sampleRate) { shapeTables().build(); fs = sampleRate; curSlope = -1; envA = 1.f - std::exp (-1.f / (0.002f * fs)); envR = 1.f - std::exp (-1.f / (0.15f * fs)); for (auto& c : ch) for (auto& s : c.sh) s.prepare (fs); update(); reset(); }
     void reset() { for (auto& c : ch) { for (auto& s : c.sp) s.reset(); for (auto& a : c.comp) for (auto& s : a) s.reset(); for (auto& s : c.sh) s.reset(); } }
     void setParams (const Params& p) { P = p; update(); }
 
@@ -184,7 +210,7 @@ struct Core
     inline float band (Shaper& s, const BandParams& b, float x, int chan)
     {
         if (! b.on) return x;
-        const StyleDef& sd = styleTable()[std::max (0, std::min (b.style, kNumStyles - 1))];
+        const int stIdx = std::max (0, std::min (b.style, kNumStyles - 1)); const StyleDef& sd = styleTable()[stIdx];
         // dynamics: gate/expander (<0) or compressor (>0) on the band input, before the distortion
         // measured behaviour: dyn>0 lifts levels below ~-10.5 dB towards it (upward compression, ratio 1/(1-dyn), up to +37 dB x dyn);
         // dyn<0 expands levels below ~-13 dB (ratio 1+|dyn|, down to -35 dB x |dyn|); fast attack, ~150 ms release
@@ -197,17 +223,28 @@ struct Core
             else { const float T = -13.f, d = -b.dyn; if (lvl < T) gdb = -std::min (35.f * d, (T - lvl) * d); }
             dynG = std::pow (10.f, gdb / 20.f);
         }
-        // feedback: delayed processed signal into the input
-        const int dn = (int) s.dl.size(); const float dsm = std::max (2.f, std::min (fs / std::max (20.f, b.fbFreq), (float) dn - 2.f));
-        float rp = (float) s.wp - dsm; while (rp < 0.f) rp += (float) dn; const int i0 = (int) rp, i1 = (i0 + 1) % dn; const float fr = rp - (float) i0;
-        const float fbv = s.dl[(size_t) i0] * (1.f - fr) + s.dl[(size_t) i1] * fr;
+        // feedback: delayed processed signal into the input (skipped completely while the amount is 0)
+        const bool fbOn = b.fbAmt != 0.f; float fbv = 0.f; const int dn = (int) s.dl.size();
+        if (fbOn)
+        {
+            s.fbCleared = false;
+            const float dsm = std::max (2.f, std::min (fs / std::max (20.f, b.fbFreq), (float) dn - 2.f));
+            float rp = (float) s.wp - dsm; while (rp < 0.f) rp += (float) dn; const int i0 = (int) rp, i1 = (i0 + 1) % dn; const float fr = rp - (float) i0;
+            fbv = s.dl[(size_t) i0] * (1.f - fr) + s.dl[(size_t) i1] * fr;
+        }
+        else if (! s.fbCleared) { std::fill (s.dl.begin(), s.dl.end(), 0.f); s.fbCleared = true; }
         const float in = x * dynG + fbv * b.fbAmt * -0.62f;
         const float dr = std::max (0.f, std::min (1.f, b.drive * (chan == 0 ? 1.f - std::max (0.f, b.drivePan) : 1.f + std::min (0.f, b.drivePan))));
-        const float g = std::pow (10.f, (kG0 + (sd.gDb - kG0) * driveCurveG (dr)) / 20.f), og = std::pow (10.f, (kO0 + (sd.outDb - kO0) * driveCurveO (dr)) / 20.f);
-        float y = shape (sd, in * g) * og;
+        if (dr != s.lastDr || stIdx != s.lastSt)
+        {
+            s.lastDr = dr; s.lastSt = stIdx;
+            s.gc = std::pow (10.f, (kG0 + (sd.gDb - kG0) * driveCurveG (dr)) / 20.f); s.ogc = std::pow (10.f, (kO0 + (sd.outDb - kO0) * driveCurveO (dr)) / 20.f);
+        }
+        const float g = s.gc, og = s.ogc;
+        float y = shapeFast (stIdx, sd, in * g) * og;
         for (int i = 0; i < 11; ++i) if (s.eqOn[i]) y = s.eq[i].run (y);
         y = s.dcHp.run (y); for (auto& f : s.toneF) y = f.run (y);
-        s.dl[(size_t) s.wp] = std::tanh (y); s.wp = (s.wp + 1) % dn;
+        if (fbOn) { s.dl[(size_t) s.wp] = std::tanh (y); if (++s.wp >= dn) s.wp = 0; }
         return x * (1.f - b.mix) + y * b.mix;
     }
 

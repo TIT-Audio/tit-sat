@@ -16,6 +16,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "hq", 1 }, "High quality", StringArray { "Off", "Good (8x)", "Superb (32x)" }, 0));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "ms", 1 }, "Mid/Side", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "linear", 1 }, "Linear phase", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "autogain", 1 }, "Auto gain", false));
     auto dbp = [] (const char* id, const char* nm, float lo, float hi, float def) { return std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, nm, NormalisableRange<float> (lo, hi, 0.01f), def, AudioParameterFloatAttributes().withLabel ("dB")); };
     p.push_back (dbp ("inGain", "Input gain", -24.f, 24.f, 0.f)); p.push_back (dbp ("outGain", "Output gain", -24.f, 24.f, -1.f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "inPan", 1 }, "Input pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
@@ -174,13 +175,15 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
     juce::ScopedNoDenormals nd;
     const int n = b.getNumSamples(), nc = juce::jmin (2, b.getNumChannels()); if (nc < 1 || n < 1) return;
     const int hq = (int) apvts.getRawParameterValue ("hq")->load();
-    if (hq != hqNow) { setupOversampling (hq); setupLinear(); }
+    if (hq != hqNow) { setupOversampling (hq); setupLinear(); if (linNow) setLatencySamples (linLatency); }
     const auto params = currentParams (0.f);
     core.setParams (params);
     const bool lin = apvts.getRawParameterValue ("linear")->load() > 0.5f && n <= block;
     if (lin != linNow) { linNow = lin; if (lin) { setLatencySamples (linLatency); for (auto& cv : conv) cv.reset(); dryDelay.reset(); kernelsValid = false; } else { const int osLat = os != nullptr ? (int) std::lround (os->getLatencyInSamples()) : 0; setLatencySamples (osLat); } }
-    if (lin) { processLinear (b, n, nc, params); return; }
-    if (os != nullptr)
+    const bool ag = apvts.getRawParameterValue ("autogain")->load() > 0.5f;
+    double pin = 0.0; if (ag) { for (int ch = 0; ch < nc; ++ch) { const auto* d = b.getReadPointer (ch); for (int i = 0; i < n; ++i) pin += (double) d[i] * d[i]; } pin /= (double) (n * nc); }
+    if (lin) processLinear (b, n, nc, params);
+    else if (os != nullptr)
     {
         juce::dsp::AudioBlock<float> blk (b.getArrayOfWritePointers(), (size_t) nc, (size_t) n);
         auto up = os->processSamplesUp (blk);
@@ -188,6 +191,19 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
         os->processSamplesDown (blk);
     }
     else core.process (b.getWritePointer (0), nc > 1 ? b.getWritePointer (1) : nullptr, n);
+    if (ag)
+    {
+        // auto gain: keep the output as loud as the input (slow, ~0.5 s energy average; the OUTPUT knob stays on top of it)
+        double pout = 0.0; for (int ch = 0; ch < nc; ++ch) { const auto* d = b.getReadPointer (ch); for (int i = 0; i < n; ++i) pout += (double) d[i] * d[i]; } pout /= (double) (n * nc);
+        const double og = std::pow (10.0, params.outGainDb / 20.0); pout /= (og * og);
+        const double k = 1.0 - std::exp (-(double) n / (fs * 0.5));
+        if (pin > 1e-10) { agIn += k * (pin - agIn); agOut += k * (pout - agOut); }
+        float target = agGain;
+        if (agIn > 1e-10 && agOut > 1e-10) target = juce::jlimit (0.125f, 8.f, (float) std::sqrt (agIn / agOut));
+        const float g0 = agGain; agGain = g0 + (target - g0) * (float) k * 4.f;
+        for (int ch = 0; ch < nc; ++ch) { auto* d = b.getWritePointer (ch); for (int i = 0; i < n; ++i) d[i] *= g0 + (agGain - g0) * (float) (i + 1) / (float) n; }
+    }
+    else { agIn = agOut = 0.0; agGain = 1.f; }
 }
 
 // ---- band management (used by the editor): every band keeps its own controls, crossovers stay sorted

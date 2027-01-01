@@ -51,5 +51,6 @@ private:
     std::array<juce::AudioBuffer<float>, titsat::kMaxBands> bandBuf;
     juce::AudioBuffer<float> xBuf, dryBuf, sumBuf;
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 1 << 16 };
+    double agIn = 0.0, agOut = 0.0; float agGain = 1.f;   // auto gain: slow energy of input / output and the applied gain
     std::array<float, 11> kernelKey {}; bool linNow = false; int linLatency = 0; bool kernelsValid = false;
 };

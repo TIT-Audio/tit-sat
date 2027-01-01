@@ -56,11 +56,11 @@ private:
         void paint (juce::Graphics&) override;
         void mouseDown (const juce::MouseEvent&) override;
         void mouseDrag (const juce::MouseEvent&) override;
-        void mouseUp (const juce::MouseEvent&) override { drag = None; }
+        void mouseUp (const juce::MouseEvent&) override;
         void mouseDoubleClick (const juce::MouseEvent&) override;
         TitSatEditor& ed;
         enum Kind { None, Cross, Level };
-        Kind drag = None; int dragIdx = 0;
+        Kind drag = None; int dragIdx = 0; bool iconPress = false, moved = false;
         float fToX (float f) const { return (float) getWidth() * (std::log10 (f) - 1.30103f) / 3.f; }
         float xToF (float x) const { return std::pow (10.f, 1.30103f + 3.f * x / (float) getWidth()); }
         float dbToY (float db) const { return 24.f + (1.f - (db + 48.f) / 84.f) * ((float) getHeight() - 48.f); }
@@ -81,8 +81,8 @@ private:
 
     TitSatProcessor& proc; TitSatLook laf;
     int sel = 0;
-    juce::TextButton styleBtn, onBtn { "ON" }, removeBtn { "X" }, hqBtn, msBtn { "M/S" }, linBtn { "LINEAR PHASE" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onA, msA, linA;
+    juce::TextButton styleBtn, onBtn { "ON" }, removeBtn { "X" }, hqBtn, msBtn { "M/S" }, linBtn { "LINEAR PHASE" }, agBtn { "AUTO GAIN" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onA, msA, linA, agA;
     Knob drive, mix, fbAmt, fbFreq, dyn, level, inGain, outGain, inPan, outPan, gmix;
     Knob bass, mid, treble, presence;
 };
