@@ -45,6 +45,9 @@ public:
 private:
     struct Content : juce::Component { std::function<void (juce::Graphics&)> onPaint; void paint (juce::Graphics& g) override { if (onPaint) onPaint (g); } } content;
     juce::Image bg, bgScaled; juce::Rectangle<int> strip, bar; void paintContent (juce::Graphics&);
+    titspec::StereoSpectrum specPre, specPost; double specSr = 0; bool fftMode = true; int analyzerMode = 3;   // 0 off, 1 in, 2 out, 3 in+out
+    void showOptions();
+    juce::TextButton optBtn { "OPTIONS" };
     juce::TextButton aBtn { "A" }, bBtn { "B" }, copyBtn { "COPY" }, presetBtn { "PRESET" }; juce::String presetName;
     void showPresetMenu(); void syncAB();
     void timerCallback() override;

@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "TitSatCore.h"
 #include "LinConv.h"
+#include "TitSpectrum.h"
 
 class TitSatProcessor : public juce::AudioProcessor
 {
@@ -35,6 +36,15 @@ public:
     void selectAB (int i); void copyToOther(); int currentAB() const { return abIndex; }
     bool addBandAt (float freq); void removeBand (int b); void copyBand (int from, int to);
     static juce::String bandId (int band, const char* name) { return "b" + juce::String (band + 1) + "_" + name; }
+    // global settings (text file "key = value") and analyzer feeds (audio -> interface)
+    static juce::File settingsFile();
+    static juce::String settingStr (const juce::String& key, const juce::String& def);
+    static void setSettingStr (const juce::String& key, const juce::String& v);
+    static int settingInt (const juce::String& key, int def) { return settingStr (key, juce::String (def)).getIntValue(); }
+    static void setSettingInt (const juce::String& key, int v) { setSettingStr (key, juce::String (v)); }
+    std::atomic<double> sampleRateAtomic { 48000.0 };
+    juce::AbstractFifo preFifo { 65536 }, postFifo { 65536 };
+    std::vector<float> preBuf = std::vector<float> (65536), preBufR = std::vector<float> (65536), postBuf = std::vector<float> (65536), postBufR = std::vector<float> (65536);
     static constexpr int kLinTaps = 2049, kLinDelay = 1024, kLinBlock = 256;
 private:
     titsat::Params currentParams (float fsCore) const;

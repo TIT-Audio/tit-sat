@@ -68,7 +68,7 @@ void TitSatProcessor::applyOversampling (int idx)
 
 void TitSatProcessor::prepareToPlay (double sr, int b)
 {
-    fs = sr; block = juce::jmax (64, b);
+    fs = sr; block = juce::jmax (64, b); sampleRateAtomic = sr;
     for (int i = 0; i < 5; ++i) cores[(size_t) i].prepare ((float) (fs * (double) (1 << i)));
     using OS = juce::dsp::Oversampling<float>;
     for (int i = 0; i < 4; ++i)
@@ -182,6 +182,14 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
     core->setParams (params);
     const bool lin = apvts.getRawParameterValue ("linear")->load() > 0.5f && n <= block;
     if (lin != linNow) { linNow = lin; dryDelay.reset(); for (auto& cv : linConv) cv.reset(); kernelsValid = false; setLatencySamples (lin ? linLatency : osLatency); }
+    auto feed = [&] (juce::AbstractFifo& f, std::vector<float>& bl, std::vector<float>& br)
+    {
+        int s1, z1, s2, z2; f.prepareToWrite (n, s1, z1, s2, z2); const float* L = b.getReadPointer (0); const float* R = b.getReadPointer (nc > 1 ? 1 : 0);
+        for (int i = 0; i < z1; ++i) { bl[(size_t) (s1 + i)] = L[i]; br[(size_t) (s1 + i)] = R[i]; }
+        for (int i = 0; i < z2; ++i) { bl[(size_t) (s2 + i)] = L[z1 + i]; br[(size_t) (s2 + i)] = R[z1 + i]; }
+        f.finishedWrite (z1 + z2);
+    };
+    feed (preFifo, preBuf, preBufR);
     const bool ag = apvts.getRawParameterValue ("autogain")->load() > 0.5f;
     double pin = 0.0; if (ag) { for (int ch = 0; ch < nc; ++ch) { const auto* d = b.getReadPointer (ch); for (int i = 0; i < n; ++i) pin += (double) d[i] * d[i]; } pin /= (double) (n * nc); }
     if (lin) processLinear (b, n, nc, params);
@@ -207,6 +215,7 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
         for (int ch = 0; ch < nc; ++ch) { auto* d = b.getWritePointer (ch); for (int i = 0; i < n; ++i) d[i] *= g0 + (agGain - g0) * (float) (i + 1) / (float) n; }
     }
     else { agIn = agOut = 0.0; agGain = 1.f; }
+    feed (postFifo, postBuf, postBufR);
 }
 
 // ---- band management (used by the editor): every band keeps its own controls, crossovers stay sorted
@@ -240,6 +249,25 @@ void TitSatProcessor::removeBand (int b)
 }
 
 // ---- presets ----
+juce::File TitSatProcessor::settingsFile()
+{ return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("TIT Audio").getChildFile ("TITSAT.settings"); }
+juce::String TitSatProcessor::settingStr (const juce::String& key, const juce::String& def)
+{
+    auto f = settingsFile(); if (! f.existsAsFile()) return def;
+    for (auto& l : juce::StringArray::fromLines (f.loadFileAsString()))
+        if (l.upToFirstOccurrenceOf ("=", false, false).trim().equalsIgnoreCase (key)) return l.fromFirstOccurrenceOf ("=", false, false).trim();
+    return def;
+}
+void TitSatProcessor::setSettingStr (const juce::String& key, const juce::String& v)
+{
+    auto f = settingsFile(); f.getParentDirectory().createDirectory();
+    juce::StringArray out; bool done = false;
+    if (f.existsAsFile()) for (auto& l : juce::StringArray::fromLines (f.loadFileAsString()))
+    { if (l.upToFirstOccurrenceOf ("=", false, false).trim().equalsIgnoreCase (key)) { out.add (key + " = " + v); done = true; } else if (l.isNotEmpty()) out.add (l); }
+    if (! done) out.add (key + " = " + v);
+    f.replaceWithText (out.joinIntoString ("\n") + "\n");
+}
+
 juce::File TitSatProcessor::presetDir()
 { auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("TIT Audio").getChildFile ("TITSAT presets"); d.createDirectory(); return d; }
 juce::StringArray TitSatProcessor::listPresets()

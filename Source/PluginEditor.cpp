@@ -27,6 +27,34 @@ void TitSatEditor::Display::paint (juce::Graphics& g)
     // decade grid
     g.setColour (juce::Colour (0x14ffffff)); g.setFont (10.f);
     for (float f : { 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f }) { const float x = fToX (f); g.drawVerticalLine ((int) x, 0.f, r.getHeight()); g.drawText (f >= 1000.f ? juce::String (f / 1000.f) + "k" : juce::String (f), (int) x + 2, (int) r.getHeight() - 14, 36, 12, juce::Justification::left); }
+    // analyzer (same engine as TIT MB): FFT curve or bars, input grey / output pink
+    {
+        const float H = r.getHeight(), W = r.getWidth();
+        auto yOf = [H] (float db) { return H * (0.02f + 0.96f * juce::jlimit (0.f, 1.f, -db / 100.f)); };
+        auto draw = [&] (titspec::StereoSpectrum& sp, juce::Colour c, bool fill)
+        {
+            const int nbar = sp.numBars(); if (nbar < 2) return;
+            if (! ed.fftMode)
+            {
+                std::vector<float> dsm = sp.smooth(); titspec::toneSkirt (dsm);
+                for (int k = 0; k < nbar; ++k)
+                {
+                    const float x0 = std::round (fToX ((float) sp.edges()[(size_t) k])), x1 = std::round (fToX ((float) sp.edges()[(size_t) k + 1])); if (x1 <= x0 + 1.f) continue;
+                    const float y = std::round (yOf (dsm[(size_t) k])); g.setColour (c.withAlpha (fill ? 0.35f : 0.55f));
+                    if (fill) g.fillRect (x0, y, x1 - x0 - 1.f, H - y); else g.fillRect (x0, y, x1 - x0 - 1.f, 1.f);
+                }
+            }
+            else
+            {
+                juce::Path p; bool first = true;
+                for (int k = 0; k < nbar; ++k) { const float x = fToX ((float) std::sqrt (sp.edges()[(size_t) k] * sp.edges()[(size_t) k + 1])), y = yOf (sp.smooth()[(size_t) k]); if (first) { p.startNewSubPath (x, y); first = false; } else p.lineTo (x, y); }
+                if (fill) { juce::Path f (p); f.lineTo (W, H); f.lineTo (0.f, H); f.closeSubPath(); g.setColour (c.withAlpha (0.28f)); g.fillPath (f); }
+                g.setColour (c.withAlpha (fill ? 0.8f : 0.6f)); g.strokePath (p, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved));
+            }
+        };
+        if (ed.analyzerMode == 1 || ed.analyzerMode == 3) draw (ed.specPre, juce::Colour (0xffb0b0c0), ed.analyzerMode == 1);
+        if (ed.analyzerMode == 2 || ed.analyzerMode == 3) draw (ed.specPost, juce::Colour (0xffff4fc3), true);
+    }
     // selected band highlight
     { const int b = ed.sel; const float x0 = b == 0 ? 0.f : xoverX (b - 1), x1 = b == nb - 1 ? r.getWidth() : xoverX (b);
       g.setColour (juce::Colour (0x22ff2fb0)); g.fillRect (x0, 0.f, x1 - x0, r.getHeight()); }
@@ -140,9 +168,10 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     setLookAndFeel (&laf); addAndMakeVisible (content); content.onPaint = [this] (juce::Graphics& g) { paintContent (g); };
     bg = juce::ImageCache::getFromMemory (BinaryData::bg_v1_jpg, BinaryData::bg_v1_jpgSize);
     content.addAndMakeVisible (display);
-    for (auto* b : { &aBtn, &bBtn, &copyBtn, &presetBtn }) content.addAndMakeVisible (b);
+    for (auto* b : { &aBtn, &bBtn, &copyBtn, &presetBtn, &optBtn }) content.addAndMakeVisible (b);
     aBtn.onClick = [this] { proc.selectAB (0); selectBand (sel); syncAB(); }; bBtn.onClick = [this] { proc.selectAB (1); selectBand (sel); syncAB(); };
-    copyBtn.onClick = [this] { proc.copyToOther(); }; presetBtn.onClick = [this] { showPresetMenu(); }; syncAB();
+    copyBtn.onClick = [this] { proc.copyToOther(); }; presetBtn.onClick = [this] { showPresetMenu(); }; optBtn.onClick = [this] { showOptions(); };
+    fftMode = TitSatProcessor::settingInt ("analyzerFft", 1) != 0; analyzerMode = juce::jlimit (0, 3, TitSatProcessor::settingInt ("analyzerView", 3)); syncAB();
     for (auto* b : { &chanBtn, &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
     onBtn.setClickingTogglesState (true); msBtn.setClickingTogglesState (true);
     styleBtn.onClick = [this] { showStyleMenu(); };
@@ -166,7 +195,7 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     agA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "autogain", agBtn);
     linA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "linear", linBtn);
     addKnob (inGain, "inGain", "INPUT"); addKnob (inPan, "inPan", "IN PAN"); addKnob (outGain, "outGain", "OUTPUT"); addKnob (outPan, "outPan", "OUT PAN"); addKnob (gmix, "mix", "MIX");
-    selectBand (0); startTimerHz (20);
+    selectBand (0); startTimerHz (30);
     setResizeLimits (720, 450, 1920, 1200); setResizable (true, true); if (auto* c = getConstrainer()) c->setFixedAspectRatio (960.0 / 600.0);
     setSize (960, 600);
 }
@@ -224,8 +253,35 @@ void TitSatEditor::showPresetMenu()
     });
 }
 
+void TitSatEditor::showOptions()
+{
+    juce::PopupMenu m;
+    { juce::PopupMenu s; s.addItem (40, "FFT (curve)", true, fftMode); s.addItem (41, "Bars (RTA)", true, ! fftMode); m.addSubMenu ("Analyzer type (also the default at start)", s); }
+    { juce::PopupMenu s; const char* nm[] = { "Off", "Input", "Output", "Input + output" }; for (int i = 0; i < 4; ++i) s.addItem (50 + i, nm[i], true, analyzerMode == i); m.addSubMenu ("Analyzer view (also the default at start)", s); }
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&optBtn), [this] (int r)
+    {
+        if (r == 40 || r == 41) { fftMode = (r == 40); TitSatProcessor::setSettingInt ("analyzerFft", fftMode ? 1 : 0); }
+        else if (r >= 50 && r <= 53) { analyzerMode = r - 50; TitSatProcessor::setSettingInt ("analyzerView", analyzerMode); }
+        repaint();
+    });
+}
+
 void TitSatEditor::timerCallback()
 {
+    const double sr = proc.sampleRateAtomic.load();
+    if (sr != specSr) { specSr = sr; specPre.prepare (sr); specPost.prepare (sr); }
+    auto pull = [this] (juce::AbstractFifo& f, std::vector<float>& bl, std::vector<float>& br, titspec::StereoSpectrum& sp)
+    {
+        // a host that sends audio faster than real time (e.g. an analysis tool): skip the backlog, keep only the latest, or the timer would block the interface
+        const int maxKeep = juce::jmax (1024, (int) (specSr / 10.0)); const int skip = juce::jmax (0, f.getNumReady() - maxKeep); if (skip > 0) f.finishedRead (skip);
+        int s1, z1, s2, z2; f.prepareToRead (f.getNumReady(), s1, z1, s2, z2);
+        for (int i = 0; i < z1; ++i) sp.push (bl[(size_t) (s1 + i)], br[(size_t) (s1 + i)]);
+        for (int i = 0; i < z2; ++i) sp.push (bl[(size_t) (s2 + i)], br[(size_t) (s2 + i)]);
+        f.finishedRead (z1 + z2);
+    };
+    pull (proc.preFifo, proc.preBuf, proc.preBufR, specPre); pull (proc.postFifo, proc.postBuf, proc.postBufR, specPost);
+    if (analyzerMode == 1 || analyzerMode == 3) specPre.update (17.f / 30.f);
+    if (analyzerMode == 2 || analyzerMode == 3) specPost.update (17.f / 30.f);
     hqBtn.setButtonText ("OS: " + juce::String (juce::StringArray { "Off", "2x", "4x", "8x", "16x" }[(int) param ("hq")]));
     chanBtn.setButtonText (juce::String ((const char*[]) { "CH: L+R", "CH: L", "CH: R", "CH: M", "CH: S" }[(int) param (TitSatProcessor::bandId (sel, "chan"))]));
     styleBtn.setButtonText (titsat::styleTable()[(int) param (TitSatProcessor::bandId (sel, "style"))].name);
@@ -239,7 +295,7 @@ void TitSatEditor::resized()
     content.setBounds (0, 0, 960, 600); content.setTransform (juce::AffineTransform::scale ((float) sc));
     auto r = juce::Rectangle<int> (0, 0, 960, 600).reduced (12);
     auto topBar = r.removeFromTop (34);
-    presetBtn.setBounds (topBar.removeFromRight (170).reduced (2)); topBar.removeFromRight (10);
+    presetBtn.setBounds (topBar.removeFromRight (170).reduced (2)); topBar.removeFromRight (10); optBtn.setBounds (topBar.removeFromRight (90).reduced (2));
     copyBtn.setBounds (topBar.removeFromRight (56).reduced (2)); bBtn.setBounds (topBar.removeFromRight (34).reduced (2)); aBtn.setBounds (topBar.removeFromRight (34).reduced (2));
     bar = r.removeFromBottom (112); strip = r.removeFromBottom (150);
     display.setBounds (r.withTrimmedBottom (8));
