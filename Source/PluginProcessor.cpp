@@ -22,28 +22,33 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "inPan", 1 }, "Input pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "outPan", 1 }, "Output pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.f, 1.f, 0.001f), 1.f));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "gmode", 1 }, "Input/output mode", StringArray { "Stereo", "L / R", "M / S" }, 0));
+    p.push_back (dbp ("inGain2", "Input gain R/S", -24.f, 24.f, 0.f)); p.push_back (dbp ("outGain2", "Output gain R/S", -24.f, 24.f, -1.f));
     for (int b = 0; b < titsat::kMaxBands; ++b)
     {
         auto id = [b] (const char* n) { return ParameterID { bandId (b, n), 1 }; };
         const String nm = "Band " + String (b + 1) + " ";
-        p.push_back (std::make_unique<AudioParameterBool> (id ("on"), nm + "On", true));
         p.push_back (std::make_unique<AudioParameterBool> (id ("solo"), nm + "Solo", false));
         p.push_back (std::make_unique<AudioParameterBool> (id ("mute"), nm + "Mute", false));
-        p.push_back (std::make_unique<AudioParameterChoice> (id ("style"), nm + "Style", styles, titsat::kDefaultStyle));
-        p.push_back (std::make_unique<AudioParameterChoice> (id ("chan"), nm + "Channels", StringArray { "Stereo", "Left", "Right", "Mid", "Side" }, 0));
-        p.push_back (std::make_unique<AudioParameterFloat> (id ("drive"), nm + "Drive", NormalisableRange<float> (0.f, 1.f, 0.001f), 0.5f));
+        p.push_back (std::make_unique<AudioParameterChoice> (id ("mode"), nm + "Channel mode", StringArray { "Stereo", "L / R", "M / S" }, 0));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("drivePan"), nm + "Drive pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
-        p.push_back (std::make_unique<AudioParameterFloat> (id ("mix"), nm + "Mix", NormalisableRange<float> (0.f, 1.f, 0.001f), 1.f));
-        p.push_back (std::make_unique<AudioParameterFloat> (id ("fbAmt"), nm + "Feedback", NormalisableRange<float> (0.f, 1.f, 0.001f), 0.f));
-        p.push_back (std::make_unique<AudioParameterFloat> (id ("fbFreq"), nm + "Feedback freq", NormalisableRange<float> (20.f, 5000.f, 0.f, 0.4f), 200.f,
-            AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2); }).withValueFromStringFunction ([] (const String& t) { return t.getFloatValue(); })));
-        p.push_back (std::make_unique<AudioParameterFloat> (id ("dyn"), nm + "Dynamics", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
-        p.push_back (dbp (bandId (b, "bass").toRawUTF8(), (nm + "Bass").toRawUTF8(), -24.f, 24.f, 0.f));
-        p.push_back (dbp (bandId (b, "mid").toRawUTF8(), (nm + "Mid").toRawUTF8(), -24.f, 24.f, 0.f));
-        p.push_back (dbp (bandId (b, "treble").toRawUTF8(), (nm + "Treble").toRawUTF8(), -24.f, 24.f, 0.f));
-        p.push_back (dbp (bandId (b, "presence").toRawUTF8(), (nm + "Presence").toRawUTF8(), -24.f, 24.f, 0.f));
-        p.push_back (dbp (bandId (b, "level").toRawUTF8(), (nm + "Level").toRawUTF8(), -48.f, 36.f, 0.f));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("pan"), nm + "Pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
+        // four channel sets per band: set 0 (left / stereo), 1 (right), 2 (mid), 3 (side)
+        for (int k = 0; k < 4; ++k)
+        {
+            auto sid = [b, k] (const char* n) { return ParameterID { setId (b, k, n), 1 }; };
+            const String sn = nm + String ("L R M S").substring (k * 2, k * 2 + 1) + " ";
+            p.push_back (std::make_unique<AudioParameterBool> (sid ("on"), sn + "On", true));
+            p.push_back (std::make_unique<AudioParameterChoice> (sid ("style"), sn + "Style", styles, titsat::kDefaultStyle));
+            p.push_back (std::make_unique<AudioParameterFloat> (sid ("drive"), sn + "Drive", NormalisableRange<float> (0.f, 1.f, 0.001f), 0.5f));
+            p.push_back (std::make_unique<AudioParameterFloat> (sid ("mix"), sn + "Mix", NormalisableRange<float> (0.f, 1.f, 0.001f), 1.f));
+            p.push_back (std::make_unique<AudioParameterFloat> (sid ("fbAmt"), sn + "Feedback", NormalisableRange<float> (0.f, 1.f, 0.001f), 0.f));
+            p.push_back (std::make_unique<AudioParameterFloat> (sid ("fbFreq"), sn + "Feedback freq", NormalisableRange<float> (20.f, 5000.f, 0.f, 0.4f), 200.f,
+                AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2); }).withValueFromStringFunction ([] (const String& t) { return t.getFloatValue(); })));
+            p.push_back (std::make_unique<AudioParameterFloat> (sid ("dyn"), sn + "Dynamics", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
+            for (auto* tn : { "bass", "mid", "treble", "presence" }) p.push_back (std::make_unique<AudioParameterFloat> (sid (tn), sn + String (tn), NormalisableRange<float> (-24.f, 24.f, 0.01f), 0.f, AudioParameterFloatAttributes().withLabel ("dB")));
+            p.push_back (std::make_unique<AudioParameterFloat> (sid ("level"), sn + "Level", NormalisableRange<float> (-48.f, 36.f, 0.01f), 0.f, AudioParameterFloatAttributes().withLabel ("dB")));
+        }
     }
     return { p.begin(), p.end() };
 }
@@ -90,12 +95,17 @@ titsat::Params TitSatProcessor::currentParams (float) const
     titsat::Params p; p.nBands = (int) g ("bands");
     for (int i = 0; i < 5; ++i) { p.xover[(size_t) i] = g ("xover" + juce::String (i + 1)); p.slope[(size_t) i] = (int) g ("slope" + juce::String (i + 1)); }
     p.ms = g ("ms") > 0.5f; p.inGainDb = g ("inGain"); p.outGainDb = g ("outGain"); p.inPan = g ("inPan"); p.outPan = g ("outPan"); p.mix = g ("mix");
+    p.gmode = (int) g ("gmode"); p.inGain2Db = g ("inGain2"); p.outGain2Db = g ("outGain2");
     for (int b = 0; b < titsat::kMaxBands; ++b)
     {
         auto& q = p.band[(size_t) b]; auto f = [&] (const char* n) { return g (bandId (b, n)); };
-        q.on = f ("on") > 0.5f; q.solo = f ("solo") > 0.5f; q.mute = f ("mute") > 0.5f; q.style = (int) f ("style"); q.drive = f ("drive"); q.chan = (int) f ("chan"); q.drivePan = f ("drivePan");
-        q.mix = f ("mix"); q.fbAmt = f ("fbAmt"); q.fbFreq = f ("fbFreq"); q.dyn = f ("dyn");
-        q.tone = { f ("bass"), f ("mid"), f ("treble"), f ("presence") }; q.levelDb = f ("level"); q.pan = f ("pan");
+        q.solo = f ("solo") > 0.5f; q.mute = f ("mute") > 0.5f; q.mode = (int) f ("mode"); q.drivePan = f ("drivePan"); q.pan = f ("pan");
+        for (int k = 0; k < 4; ++k)
+        {
+            auto& s = q.set[(size_t) k]; auto h = [&] (const char* n) { return g (setId (b, k, n)); };
+            s.on = h ("on") > 0.5f; s.style = (int) h ("style"); s.drive = h ("drive"); s.mix = h ("mix"); s.fbAmt = h ("fbAmt"); s.fbFreq = h ("fbFreq"); s.dyn = h ("dyn");
+            s.tone = { h ("bass"), h ("mid"), h ("treble"), h ("presence") }; s.levelDb = h ("level");
+        }
     }
     return p;
 }
@@ -222,13 +232,24 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
 // ---- band management (used by the editor): every band keeps its own controls, crossovers stay sorted
 namespace
 {
-const char* kBandCtl[] = { "on", "solo", "mute", "style", "chan", "drive", "drivePan", "mix", "fbAmt", "fbFreq", "dyn", "bass", "mid", "treble", "presence", "level", "pan" };
+const char* kBandCtl[] = { "solo", "mute", "mode", "drivePan", "pan" };
+const char* kSetCtl[] = { "on", "style", "drive", "mix", "fbAmt", "fbFreq", "dyn", "bass", "mid", "treble", "presence", "level" };
 void setPlain (juce::AudioProcessorValueTreeState& s, const juce::String& id, float v) { if (auto* q = s.getParameter (id)) q->setValueNotifyingHost (q->convertTo0to1 (v)); }
 float getPlain (juce::AudioProcessorValueTreeState& s, const juce::String& id) { return s.getRawParameterValue (id)->load(); }
 }
 void TitSatProcessor::copyBand (int from, int to)
 {
     for (auto* c : kBandCtl) setPlain (apvts, bandId (to, c), getPlain (apvts, bandId (from, c)));
+    for (int k = 0; k < 4; ++k) for (auto* c : kSetCtl) setPlain (apvts, setId (to, k, c), getPlain (apvts, setId (from, k, c)));
+}
+void TitSatProcessor::resetToDefault()
+{
+    for (auto* q : getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q)) r->setValueNotifyingHost (r->getDefaultValue());
+}
+bool TitSatProcessor::isDefaultState() const
+{
+    for (auto* q : getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q)) if (std::abs (r->getValue() - r->getDefaultValue()) > 1e-4f) return false;
+    return true;
 }
 bool TitSatProcessor::addBandAt (float freq)
 {

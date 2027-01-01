@@ -140,7 +140,7 @@ void TitSatEditor::addKnob (Knob& k, const juce::String& id, const char* text, b
 
 void TitSatEditor::showStyleMenu()
 {
-    juce::PopupMenu m; const int cur = (int) param (TitSatProcessor::bandId (sel, "style"));
+    juce::PopupMenu m; const int cur = (int) param (TitSatProcessor::setId (sel, curSet, "style"));
     const char* groups[] = { "Tube", "Tape", "Amp", "Saturation", "Transformer", "FX" };
     for (auto* gname : groups)
     {
@@ -148,14 +148,14 @@ void TitSatEditor::showStyleMenu()
         for (int i = 0; i < titsat::kNumStyles; ++i) if (juce::String (titsat::styleGroup (i)) == gname) sub.addItem (i + 1, titsat::styleTable()[i].name, true, i == cur);
         m.addSubMenu (gname, sub);
     }
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&styleBtn), [this] (int r) { if (r > 0) setParam (TitSatProcessor::bandId (sel, "style"), (float) (r - 1)); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&styleBtn), [this] (int r) { if (r > 0) setParam (TitSatProcessor::setId (sel, curSet, "style"), (float) (r - 1)); });
 }
 
 void TitSatEditor::selectBand (int b)
 {
     sel = juce::jlimit (0, (int) param ("bands") - 1, b);
-    auto id = [this] (const char* n) { return TitSatProcessor::bandId (sel, n); };
-    addKnob (drive, id ("drive"), "DRIVE"); addKnob (drivePan, id ("drivePan"), "DRIVE PAN"); addKnob (pan, id ("pan"), "BAND PAN"); addKnob (mix, id ("mix"), "MIX"); addKnob (fbAmt, id ("fbAmt"), "FEEDBACK"); addKnob (fbFreq, id ("fbFreq"), "FREQ"); fbFreq.s.setNumDecimalPlacesToDisplay (2);
+    auto id = [this] (const char* n) { return TitSatProcessor::setId (sel, curSet, n); };
+    addKnob (drive, id ("drive"), "DRIVE"); addKnob (drivePan, TitSatProcessor::bandId (sel, "drivePan"), "DRIVE PAN"); addKnob (pan, TitSatProcessor::bandId (sel, "pan"), "BAND PAN"); addKnob (mix, id ("mix"), "MIX"); addKnob (fbAmt, id ("fbAmt"), "FEEDBACK"); addKnob (fbFreq, id ("fbFreq"), "FREQ"); fbFreq.s.setNumDecimalPlacesToDisplay (2);
     addKnob (dyn, id ("dyn"), "DYNAMICS"); addKnob (level, id ("level"), "LEVEL");
     addKnob (bass, id ("bass"), "BASS", false); addKnob (mid, id ("mid"), "MID", false); addKnob (treble, id ("treble"), "TREBLE", false); addKnob (presence, id ("presence"), "PRES", false);
     for (Knob* k : { &bass, &mid, &treble, &presence }) k->s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -171,16 +171,26 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     for (auto* b : { &aBtn, &bBtn, &copyBtn, &presetBtn, &optBtn }) content.addAndMakeVisible (b);
     aBtn.onClick = [this] { proc.selectAB (0); selectBand (sel); syncAB(); }; bBtn.onClick = [this] { proc.selectAB (1); selectBand (sel); syncAB(); };
     copyBtn.onClick = [this] { proc.copyToOther(); }; presetBtn.onClick = [this] { showPresetMenu(); }; optBtn.onClick = [this] { showOptions(); };
+    if (proc.isDefaultState()) { presetName = "Default"; presetBtn.setButtonText ("Default"); }
     fftMode = TitSatProcessor::settingInt ("analyzerFft", 1) != 0; analyzerMode = juce::jlimit (0, 3, TitSatProcessor::settingInt ("analyzerView", 3)); syncAB();
-    for (auto* b : { &chanBtn, &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
+    for (auto* b : { &chanBtn, &tabA, &tabB, &gmodeBtn, &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
     onBtn.setClickingTogglesState (true); msBtn.setClickingTogglesState (true);
     styleBtn.onClick = [this] { showStyleMenu(); };
-    chanBtn.setTooltip ("Channels this band processes: stereo, left only, right only, mid only, side only");
+    chanBtn.setTooltip ("Band channel mode: stereo (same settings on both), L / R (own settings for left and right) or M / S (own settings for mid and side)");
     chanBtn.onClick = [this]
     {
-        juce::PopupMenu m; const int cur = (int) param (TitSatProcessor::bandId (sel, "chan")); const char* nm[] = { "Stereo (L+R)", "Left only", "Right only", "Mid only", "Side only" };
-        for (int i = 0; i < 5; ++i) m.addItem (i + 1, nm[i], true, i == cur);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&chanBtn), [this] (int r) { if (r > 0) setParam (TitSatProcessor::bandId (sel, "chan"), (float) (r - 1)); });
+        juce::PopupMenu m; const int cur = (int) param (TitSatProcessor::bandId (sel, "mode")); const char* nm[] = { "Stereo (L+R linked)", "L / R (separate settings)", "M / S (separate settings)" };
+        for (int i = 0; i < 3; ++i) m.addItem (i + 1, nm[i], true, i == cur);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&chanBtn), [this] (int r) { if (r > 0) { setParam (TitSatProcessor::bandId (sel, "mode"), (float) (r - 1)); curSet = setFor (0); selectBand (sel); } });
+    };
+    tabA.onClick = [this] { curSet = setFor (0); selectBand (sel); }; tabB.onClick = [this] { curSet = setFor (1); selectBand (sel); };
+    tabA.setTooltip ("Settings of the first channel of this band (left or mid)"); tabB.setTooltip ("Settings of the second channel of this band (right or side)");
+    gmodeBtn.setTooltip ("Input / output gain mode: stereo (gain + pan), L / R (one gain per channel) or M / S (mid and side gains)");
+    gmodeBtn.onClick = [this]
+    {
+        juce::PopupMenu m; const int cur = (int) param ("gmode"); const char* nm[] = { "Stereo (gain + pan)", "L / R gains", "M / S gains" };
+        for (int i = 0; i < 3; ++i) m.addItem (i + 1, nm[i], true, i == cur);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&gmodeBtn), [this] (int r) { if (r > 0) { setParam ("gmode", (float) (r - 1)); bindGlobal(); } });
     };
     removeBtn.onClick = [this] { proc.removeBand (sel); selectBand (sel); };
     linBtn.setClickingTogglesState (true); linBtn.setTooltip ("Linear phase band splitting (adds latency)");
@@ -194,7 +204,7 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     agBtn.setClickingTogglesState (true); agBtn.setTooltip ("Auto gain: the output keeps the same loudness as the input");
     agA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "autogain", agBtn);
     linA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "linear", linBtn);
-    addKnob (inGain, "inGain", "INPUT"); addKnob (inPan, "inPan", "IN PAN"); addKnob (outGain, "outGain", "OUTPUT"); addKnob (outPan, "outPan", "OUT PAN"); addKnob (gmix, "mix", "MIX");
+    addKnob (gmix, "mix", "MIX"); bindGlobal();
     selectBand (0); startTimerHz (30);
     setResizeLimits (720, 450, 1920, 1200); setResizable (true, true); if (auto* c = getConstrainer()) c->setFixedAspectRatio (960.0 / 600.0);
     setSize (960, 600);
@@ -231,6 +241,7 @@ void TitSatEditor::syncAB() { aBtn.setToggleState (proc.currentAB() == 0, juce::
 void TitSatEditor::showPresetMenu()
 {
     juce::PopupMenu m; const juce::StringArray names = TitSatProcessor::listPresets();
+    m.addItem (2, "Default", true, presetName == "Default");   // built-in: starting point from scratch
     m.addItem (1, "Save as...");
     m.addSeparator();
     for (int i = 0; i < names.size(); ++i) m.addItem (100 + i, names[i], true, names[i] == presetName);
@@ -248,9 +259,26 @@ void TitSatEditor::showPresetMenu()
             w->enterModalState (true, juce::ModalCallbackFunction::create ([sf, w] (int res)
             { if (res == 1 && sf != nullptr) { auto n = w->getTextEditorContents ("n").trim(); if (sf->proc.savePreset (n)) { sf->presetName = n; sf->presetBtn.setButtonText (n); } } }), true);
         }
+        else if (r == 2) { sf->proc.resetToDefault(); sf->presetName = "Default"; sf->curSet = 0; refresh(); }
         else if (r >= 100 && r < 300) { if (sf->proc.loadPreset (names[r - 100])) { sf->presetName = names[r - 100]; refresh(); } }
         else if (r >= 300) { TitSatProcessor::deletePreset (names[r - 300]); if (sf->presetName == names[r - 300]) { sf->presetName = {}; refresh(); } }
     });
+}
+
+int TitSatEditor::setFor (int tab) const
+{
+    const int mode = (int) param (TitSatProcessor::bandId (sel, "mode"));
+    return mode == 1 ? tab : mode == 2 ? 2 + tab : 0;
+}
+
+// input / output knobs follow the gain mode: stereo = gain + pan, L / R = one gain each, M / S = mid and side gains
+void TitSatEditor::bindGlobal()
+{
+    curGmode = (int) param ("gmode");
+    const char* a1[] = { "INPUT", "IN L", "IN M" }; const char* a2[] = { "IN PAN", "IN R", "IN S" }; const char* b1[] = { "OUTPUT", "OUT L", "OUT M" }; const char* b2[] = { "OUT PAN", "OUT R", "OUT S" };
+    addKnob (inGain, "inGain", a1[curGmode]); addKnob (inPan, curGmode == 0 ? "inPan" : "inGain2", a2[curGmode]);
+    addKnob (outGain, "outGain", b1[curGmode]); addKnob (outPan, curGmode == 0 ? "outPan" : "outGain2", b2[curGmode]);
+    resized(); repaint();
 }
 
 void TitSatEditor::showOptions()
@@ -283,8 +311,17 @@ void TitSatEditor::timerCallback()
     if (analyzerMode == 1 || analyzerMode == 3) specPre.update (17.f / 30.f);
     if (analyzerMode == 2 || analyzerMode == 3) specPost.update (17.f / 30.f);
     hqBtn.setButtonText ("OS: " + juce::String (juce::StringArray { "Off", "2x", "4x", "8x", "16x" }[(int) param ("hq")]));
-    { static const char* chTxt[] = { "CH: L+R", "CH: L", "CH: R", "CH: M", "CH: S" }; chanBtn.setButtonText (chTxt[juce::jlimit (0, 4, (int) param (TitSatProcessor::bandId (sel, "chan")))]); }
-    styleBtn.setButtonText (titsat::styleTable()[(int) param (TitSatProcessor::bandId (sel, "style"))].name);
+    {
+        static const char* mTxt[] = { "MODE: L+R", "MODE: L / R", "MODE: M / S" }; const int mode = juce::jlimit (0, 2, (int) param (TitSatProcessor::bandId (sel, "mode")));
+        chanBtn.setButtonText (mTxt[mode]);
+        if (setFor (0) != curSet && setFor (1) != curSet) { curSet = setFor (0); selectBand (sel); }   // mode changed (host, preset, another band)
+        tabA.setVisible (mode > 0); tabB.setVisible (mode > 0); tabA.setButtonText (mode == 2 ? "M" : "L"); tabB.setButtonText (mode == 2 ? "S" : "R");
+        tabA.setToggleState (curSet == setFor (0), juce::dontSendNotification); tabB.setToggleState (curSet == setFor (1), juce::dontSendNotification);
+        drivePan.s.setVisible (mode == 0); drivePan.l.setVisible (mode == 0);
+        static const char* gTxt[] = { "IO: ST", "IO: L/R", "IO: M/S" }; gmodeBtn.setButtonText (gTxt[juce::jlimit (0, 2, (int) param ("gmode"))]);
+        if ((int) param ("gmode") != curGmode) bindGlobal();
+    }
+    styleBtn.setButtonText (titsat::styleTable()[(int) param (TitSatProcessor::setId (sel, curSet, "style"))].name);
     const int nb = (int) param ("bands"); if (sel >= nb) selectBand (nb - 1);
     repaint();
 }
@@ -302,14 +339,14 @@ void TitSatEditor::resized()
     auto place = [] (Knob& k, juce::Rectangle<int> a) { k.l.setBounds (a.removeFromTop (14)); k.s.setBounds (a); };
     auto s = strip.reduced (8, 4);
     auto top = s.removeFromTop (26);
-    onBtn.setBounds (top.removeFromLeft (44).reduced (2)); styleBtn.setBounds (top.removeFromLeft (200).reduced (2)); chanBtn.setBounds (top.removeFromLeft (90).reduced (2)); removeBtn.setBounds (top.removeFromRight (34).reduced (2));
+    onBtn.setBounds (top.removeFromLeft (44).reduced (2)); styleBtn.setBounds (top.removeFromLeft (200).reduced (2)); chanBtn.setBounds (top.removeFromLeft (100).reduced (2)); tabA.setBounds (top.removeFromLeft (30).reduced (2)); tabB.setBounds (top.removeFromLeft (30).reduced (2)); removeBtn.setBounds (top.removeFromRight (34).reduced (2));
     const int cw = s.getWidth() / 12;
     place (mix, s.removeFromLeft (cw)); place (fbAmt, s.removeFromLeft (cw)); place (fbFreq, s.removeFromLeft (cw)); place (dyn, s.removeFromLeft (cw));
     place (drive, s.removeFromLeft (cw * 2)); place (drivePan, s.removeFromLeft (cw));
     for (Knob* k : { &bass, &mid, &treble, &presence }) place (*k, s.removeFromLeft (cw * 2 / 4 + 10));
     place (level, s.removeFromLeft (cw)); place (pan, s.removeFromLeft (cw));
     auto gb = bar.reduced (8, 4); auto row1 = gb.removeFromTop (26);
-    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); msBtn.setBounds (row1.removeFromLeft (60).reduced (2)); agBtn.setBounds (row1.removeFromLeft (100).reduced (2));
+    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); msBtn.setBounds (row1.removeFromLeft (60).reduced (2)); agBtn.setBounds (row1.removeFromLeft (100).reduced (2)); gmodeBtn.setBounds (row1.removeFromLeft (90).reduced (2));
     const int gw = gb.getWidth() / 5;
     place (inGain, gb.removeFromLeft (gw)); place (inPan, gb.removeFromLeft (gw)); place (gmix, gb.removeFromLeft (gw)); place (outPan, gb.removeFromLeft (gw)); place (outGain, gb.removeFromLeft (gw));
 }

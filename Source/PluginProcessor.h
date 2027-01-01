@@ -34,8 +34,12 @@ public:
     static juce::File presetDir(); static juce::StringArray listPresets();
     bool savePreset (const juce::String& name); bool loadPreset (const juce::String& name); static bool deletePreset (const juce::String& name);
     void selectAB (int i); void copyToOther(); int currentAB() const { return abIndex; }
+    void resetToDefault();   // the built-in "Default" preset: every parameter back to its starting value
+    bool isDefaultState() const;
     bool addBandAt (float freq); void removeBand (int b); void copyBand (int from, int to);
     static juce::String bandId (int band, const char* name) { return "b" + juce::String (band + 1) + "_" + name; }
+    // parameter of a channel set (0 = left/stereo, 1 = right, 2 = mid, 3 = side)
+    static juce::String setId (int band, int set, const char* name) { return set == 0 ? bandId (band, name) : "b" + juce::String (band + 1) + "_" + "_RMS"[set] + "_" + name; }
     // global settings (text file "key = value") and analyzer feeds (audio -> interface)
     static juce::File settingsFile();
     static juce::String settingStr (const juce::String& key, const juce::String& def);

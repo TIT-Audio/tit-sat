@@ -105,20 +105,36 @@ inline const char* styleGroup (int i) { return i < 4 ? "Tube" : i < 8 ? "Tape" :
 constexpr int kDefaultStyle = 6;   // Warm Tape
 
 // ---------------------------------------------------------------- parameters
+// settings of one "channel set": each band has four of them (left, right, mid, side); the band's mode decides which ones are used
+struct SetP
+{
+    bool on = true; int style = kDefaultStyle; float drive = 0.5f;   // drive 0..1
+    float mix = 1.f, fbAmt = 0.f, fbFreq = 200.f, dyn = 0.f;        // dyn -1 (expander/gate) .. +1 (heavy compression)
+    std::array<float, 4> tone { 0.f, 0.f, 0.f, 0.f };               // bass, mid, treble, presence in dB
+    float levelDb = 0.f;
+};
 struct BandParams
 {
-    bool on = true, solo = false, mute = false; int chan = 0;   // chan: 0 stereo, 1 left only, 2 right only, 3 mid only, 4 side only
-    int style = kDefaultStyle; float drive = 0.5f, drivePan = 0.f;   // drive 0..1, drivePan -1..1 (drive balance between the two channels)
-    float mix = 1.f, fbAmt = 0.f, fbFreq = 200.f, dyn = 0.f;   // dyn -1 (expander/gate) .. +1 (heavy compression)
-    std::array<float, 4> tone { 0.f, 0.f, 0.f, 0.f };          // bass, mid, treble, presence in dB
-    float levelDb = 0.f, pan = 0.f;                            // pan -1..1 (or mid/side balance)
+    bool solo = false, mute = false;
+    int mode = 0;                   // 0 stereo (set 0 on both channels), 1 left/right (sets 0 and 1), 2 mid/side (sets 2 and 3)
+    float drivePan = 0.f, pan = 0.f;   // drivePan: drive balance between the two channels (stereo mode only); pan -1..1
+    std::array<SetP, 4> set;        // 0 left (or stereo), 1 right, 2 mid, 3 side
 };
 struct Params
 {
     int nBands = 1; std::array<float, kMaxBands - 1> xover { 150.f, 600.f, 2500.f, 6000.f, 12000.f }; std::array<int, kMaxBands - 1> slope { 2, 2, 2, 2, 2 }; bool ms = false;
+    int gmode = 0;                  // input / output gain mode: 0 stereo (gain + pan), 1 left / right, 2 mid / side
     float inGainDb = 0.f, inPan = 0.f, outGainDb = -1.f, outPan = 0.f, mix = 1.f;   // global: input/output gain, pans and dry/wet
+    float inGain2Db = 0.f, outGain2Db = 0.f;   // second channel (right or side) in the L/R and M/S gain modes
     std::array<BandParams, kMaxBands> band;
 };
+inline int setIndex (const BandParams& b, int c) { return b.mode == 1 ? c : b.mode == 2 ? 2 + c : 0; }
+inline void applyGain (int mode, float g1, float g2, float pl, float pr, float& a, float& b)
+{
+    if (mode == 0) { a *= g1 * pl; b *= g1 * pr; }
+    else if (mode == 1) { a *= g1; b *= g2; }
+    else { const float m = 0.5f * (a + b) * g1, sd = 0.5f * (a - b) * g2; a = m + sd; b = m - sd; }
+}
 
 // ---------------------------------------------------------------- per band, per channel state
 struct Shaper
@@ -185,6 +201,7 @@ struct Core
     void prepare (float sampleRate) { shapeTables().build(); fs = sampleRate; curSlope = -1; envA = 1.f - std::exp (-1.f / (0.002f * fs)); envR = 1.f - std::exp (-1.f / (0.15f * fs)); for (auto& c : ch) for (auto& s : c.sh) s.prepare (fs); update(); reset(); }
     void reset() { for (auto& c : ch) { for (auto& s : c.sp) s.reset(); for (auto& a : c.comp) for (auto& s : a) s.reset(); for (auto& s : c.sh) s.reset(); } }
     void setParams (const Params& p) { P = p; update(); }
+    float lvG[kMaxBands][4] = {};
 
     void update()
     {
@@ -192,15 +209,16 @@ struct Core
         for (auto& c : ch)
         {
             for (int m = 0; m < nb - 1; ++m) { c.sp[(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); for (int j = 0; j < kMaxBands; ++j) c.comp[(size_t) j][(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); }
-            for (int b = 0; b < nb; ++b) setupTone (c.sh[(size_t) b], P.band[(size_t) b]);
+            for (int b = 0; b < nb; ++b) setupTone (c.sh[(size_t) b], P.band[(size_t) b].set[(size_t) setIndex (P.band[(size_t) b], (int) (&c - &ch[0]))]);
         }
+        for (int b = 0; b < kMaxBands; ++b) for (int k = 0; k < 4; ++k) lvG[b][k] = std::pow (10.f, P.band[(size_t) b].set[(size_t) k].levelDb / 20.f);
     }
     void setupEq (Shaper& s, int style) const
     {
         if (s.eqStyle == style) return; s.eqStyle = style; const StyleDef& sd = styleTable()[std::max (0, std::min (style, kNumStyles - 1))];
         for (int i = 0; i < 11; ++i) { s.eqOn[i] = std::fabs (sd.eq[i]) > 0.15f; if (s.eqOn[i]) s.eq[i].setPeak (kEqFreq[i], fs, 1.2f, sd.eq[i]); }
     }
-    void setupTone (Shaper& s, const BandParams& b) const
+    void setupTone (Shaper& s, const SetP& b) const
     {
         setupEq (s, b.style);
         s.toneF[0].setLowShelf (119.f, fs, b.tone[0], 0.465f); s.toneF[1].setPeak (600.f, fs, 0.335f, b.tone[1]);
@@ -208,7 +226,7 @@ struct Core
     }
 
     // one band, one sample
-    inline float band (Shaper& s, const BandParams& b, float x, int chan)
+    inline float band (Shaper& s, const SetP& b, float x, int chan, float dpan)
     {
         if (! b.on) return x;
         const int stIdx = std::max (0, std::min (b.style, kNumStyles - 1)); const StyleDef& sd = styleTable()[stIdx];
@@ -235,7 +253,7 @@ struct Core
         }
         else if (! s.fbCleared) { std::fill (s.dl.begin(), s.dl.end(), 0.f); s.fbCleared = true; }
         const float in = x * dynG + fbv * b.fbAmt * -0.62f;
-        const float dr = std::max (0.f, std::min (1.f, b.drive * (chan == 0 ? 1.f - std::max (0.f, b.drivePan) : 1.f + std::min (0.f, b.drivePan))));
+        const float dr = std::max (0.f, std::min (1.f, b.drive * (chan == 0 ? 1.f - std::max (0.f, dpan) : 1.f + std::min (0.f, dpan))));
         if (dr != s.lastDr || stIdx != s.lastSt)
         {
             s.lastDr = dr; s.lastSt = stIdx;
@@ -252,50 +270,49 @@ struct Core
     // ---- linear-phase path: the processor splits the bands with FIR filters and calls these three stages
     void inStage (float* l, float* r, int n) const
     {
-        const float ig = std::pow (10.f, P.inGainDb / 20.f);
+        const float ig = std::pow (10.f, P.inGainDb / 20.f), ig2 = std::pow (10.f, P.inGain2Db / 20.f);
         const float igl = P.inPan > 0.f ? 1.f - P.inPan : 1.f, igr = P.inPan < 0.f ? 1.f + P.inPan : 1.f;
         for (int i = 0; i < n; ++i)
         {
-            float a = l[i] * ig * igl, b = r[i] * ig * igr;
+            float a = l[i], b = r[i]; applyGain (P.gmode, ig, ig2, igl, igr, a, b);
             if (P.ms) { const float m = 0.5f * (a + b), sd = 0.5f * (a - b); a = m; b = sd; }
             l[i] = a; r[i] = b;
         }
     }
-    // one band on both channels, with the channel mode of the band (stereo / left / right / mid / side)
+    // one band on both channels: stereo (same settings on both), left/right (own settings each) or mid/side (own settings each)
     inline void bandPair (int j, const BandParams& bp, float& a, float& b)
     {
         auto& s0 = ch[0].sh[(size_t) j]; auto& s1 = ch[1].sh[(size_t) j];
-        switch (bp.chan)
+        if (bp.mode == 1) { a = band (s0, bp.set[0], a, 0, 0.f) * lvG[j][0]; b = band (s1, bp.set[1], b, 1, 0.f) * lvG[j][1]; }
+        else if (bp.mode == 2)
         {
-            case 1: a = band (s0, bp, a, 0); break;
-            case 2: b = band (s1, bp, b, 1); break;
-            case 3: { float m = 0.5f * (a + b); const float sd = 0.5f * (a - b); m = band (s0, bp, m, 0); a = m + sd; b = m - sd; break; }
-            case 4: { const float m = 0.5f * (a + b); float sd = 0.5f * (a - b); sd = band (s1, bp, sd, 1); a = m + sd; b = m - sd; break; }
-            default: a = band (s0, bp, a, 0); b = band (s1, bp, b, 1); break;
+            float m = 0.5f * (a + b), sd = 0.5f * (a - b);
+            m = band (s0, bp.set[2], m, 0, 0.f) * lvG[j][2]; sd = band (s1, bp.set[3], sd, 1, 0.f) * lvG[j][3];
+            a = m + sd; b = m - sd;
         }
+        else { a = band (s0, bp.set[0], a, 0, bp.drivePan) * lvG[j][0]; b = band (s1, bp.set[0], b, 1, bp.drivePan) * lvG[j][0]; }
     }
     void bandStage (int j, float* l, float* r, int n)
     {
         const int nb = std::max (1, std::min (P.nBands, kMaxBands));
         bool anySolo = false; for (int k = 0; k < nb; ++k) anySolo = anySolo || P.band[(size_t) k].solo;
         const auto& bp = P.band[(size_t) j]; const bool gated = bp.mute || (anySolo && ! bp.solo);
-        const float lv = std::pow (10.f, bp.levelDb / 20.f);
         const float pgl = bp.pan > 0.f ? 1.f - bp.pan : 1.f, pgr = bp.pan < 0.f ? 1.f + bp.pan : 1.f;
         for (int i = 0; i < n; ++i)
         {
             float a = l[i], b = r[i]; bandPair (j, bp, a, b);
-            l[i] = gated ? 0.f : a * lv * pgl; r[i] = gated ? 0.f : b * lv * pgr;
+            l[i] = gated ? 0.f : a * pgl; r[i] = gated ? 0.f : b * pgr;
         }
     }
     void outStage (float* l, float* r, const float* dryL, const float* dryR, int n) const
     {
-        const float og = std::pow (10.f, P.outGainDb / 20.f);
+        const float og = std::pow (10.f, P.outGainDb / 20.f), og2 = std::pow (10.f, P.outGain2Db / 20.f);
         const float ogl = P.outPan > 0.f ? 1.f - P.outPan : 1.f, ogr = P.outPan < 0.f ? 1.f + P.outPan : 1.f;
         for (int i = 0; i < n; ++i)
         {
             float a = l[i], b = r[i];
             if (P.ms) { const float L = a + b, R = a - b; a = L; b = R; }
-            a *= og * ogl; b *= og * ogr;
+            applyGain (P.gmode, og, og2, ogl, ogr, a, b);
             l[i] = dryL[i] * (1.f - P.mix) + a * P.mix; r[i] = dryR[i] * (1.f - P.mix) + b * P.mix;
         }
     }
@@ -305,15 +322,16 @@ struct Core
     {
         const int nb = std::max (1, std::min (P.nBands, kMaxBands));
         bool anySolo = false; for (int j = 0; j < nb; ++j) anySolo = anySolo || P.band[(size_t) j].solo;
-        const float ig = std::pow (10.f, P.inGainDb / 20.f), og = std::pow (10.f, P.outGainDb / 20.f);
+        const float ig = std::pow (10.f, P.inGainDb / 20.f), og = std::pow (10.f, P.outGainDb / 20.f), ig2 = std::pow (10.f, P.inGain2Db / 20.f), og2 = std::pow (10.f, P.outGain2Db / 20.f);
         auto panGains = [] (float p, float& gl, float& gr) { gl = p > 0.f ? 1.f - p : 1.f; gr = p < 0.f ? 1.f + p : 1.f; };
         float igl, igr, ogl, ogr; panGains (P.inPan, igl, igr); panGains (P.outPan, ogl, ogr);
-        float lvA[kMaxBands], pgA[kMaxBands][2];
-        for (int j = 0; j < nb; ++j) { const auto& bp = P.band[(size_t) j]; lvA[j] = std::pow (10.f, bp.levelDb / 20.f); pgA[j][0] = bp.pan > 0.f ? 1.f - bp.pan : 1.f; pgA[j][1] = bp.pan < 0.f ? 1.f + bp.pan : 1.f; }
+        float pgA[kMaxBands][2];
+        for (int j = 0; j < nb; ++j) { const auto& bp = P.band[(size_t) j]; pgA[j][0] = bp.pan > 0.f ? 1.f - bp.pan : 1.f; pgA[j][1] = bp.pan < 0.f ? 1.f + bp.pan : 1.f; }
         for (int i = 0; i < n; ++i)
         {
             const float dryL = l[i], dryR = r ? r[i] : l[i];
-            float in[2] = { dryL * ig * igl, dryR * ig * igr }, out[2] = { 0, 0 };
+            float in[2] = { dryL, dryR }, out[2] = { 0, 0 };
+            applyGain (P.gmode, ig, ig2, igl, igr, in[0], in[1]);
             if (P.ms) { const float m = 0.5f * (in[0] + in[1]), s = 0.5f * (in[0] - in[1]); in[0] = m; in[1] = s; }
             float sg[2][kMaxBands];
             for (int c = 0; c < 2; ++c)
@@ -332,10 +350,10 @@ struct Core
                 for (int c = 0; c < 2; ++c)
                     for (int m = j + 1; m < nb - 1; ++m) { float lo, hi; ch[(size_t) c].comp[(size_t) j][(size_t) m].run (v[c], lo, hi); v[c] = lo + hi; }   // all-pass of the crossovers above
                 if (bp.mute || (anySolo && ! bp.solo)) continue;
-                for (int c = 0; c < 2; ++c) out[c] += v[c] * lvA[j] * pgA[j][c];
+                for (int c = 0; c < 2; ++c) out[c] += v[c] * pgA[j][c];
             }
             if (P.ms) { const float L = out[0] + out[1], R = out[0] - out[1]; out[0] = L; out[1] = R; }
-            out[0] *= og * ogl; out[1] *= og * ogr;
+            applyGain (P.gmode, og, og2, ogl, ogr, out[0], out[1]);
             out[0] = dryL * (1.f - P.mix) + out[0] * P.mix; out[1] = dryR * (1.f - P.mix) + out[1] * P.mix;   // note: the dry path is not delay-compensated yet
             l[i] = out[0]; if (r) r[i] = out[1];
         }

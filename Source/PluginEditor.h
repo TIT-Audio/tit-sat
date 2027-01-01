@@ -83,7 +83,10 @@ private:
     void setParam (const juce::String& id, float v) { if (auto* q = proc.apvts.getParameter (id)) q->setValueNotifyingHost (q->convertTo0to1 (v)); }
 
     TitSatProcessor& proc; TitSatLook laf;
-    int sel = 0;
+    int sel = 0, curSet = 0, curGmode = -1;   // curSet: channel set being edited (0 L/stereo, 1 R, 2 M, 3 S)
+    juce::TextButton tabA { "L" }, tabB { "R" }, gmodeBtn { "IO: ST" };
+    int setFor (int tab) const;   // the set index of tab 0/1 for the band's current mode
+    void bindGlobal();
     juce::TextButton chanBtn, styleBtn, onBtn { "ON" }, removeBtn { "X" }, hqBtn, msBtn { "M/S" }, linBtn { "LINEAR PHASE" }, agBtn { "AUTO GAIN" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onA, msA, linA, agA;
     Knob drivePan, pan, drive, mix, fbAmt, fbFreq, dyn, level, inGain, outGain, inPan, outPan, gmix;
