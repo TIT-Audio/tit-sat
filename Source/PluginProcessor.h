@@ -28,6 +28,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
+    bool addBandAt (float freq); void removeBand (int b); void copyBand (int from, int to);
     static juce::String bandId (int band, const char* name) { return "b" + juce::String (band + 1) + "_" + name; }
 private:
     titsat::Params currentParams (float fsCore) const;

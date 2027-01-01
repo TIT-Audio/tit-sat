@@ -31,17 +31,18 @@ struct Biq
         b0 = A * ((A + 1.f) + (A - 1.f) * c + sq) * n; b1 = -2.f * A * ((A - 1.f) + (A + 1.f) * c) * n; b2 = A * ((A + 1.f) + (A - 1.f) * c - sq) * n; a1 = 2.f * ((A - 1.f) - (A + 1.f) * c) * n; a2 = ((A + 1.f) - (A - 1.f) * c - sq) * n; }
 };
 
-// slope index: 0 = 6, 1 = 12, 2 = 24, 3 = 48 dB/oct
+// slope index: 0 = 6, 1 = 12, 2 = 24, 3 = 36, 4 = 48 dB/oct
 struct Split
 {
     std::array<Biq, 4> lp, hp; int slope = 2, n = 2; float sign = 1.f; bool first = false;
     void setup (float fc, float fs, int sl)
     {
-        slope = sl; first = (sl == 0); sign = (sl == 1) ? -1.f : 1.f;
+        slope = sl; first = (sl == 0); sign = (sl == 1 || sl == 3) ? -1.f : 1.f;   // orders 2 and 6 need the high band inverted to sum flat
         fc = std::min (fc, fs * 0.45f);
         if (sl == 0) { lp[0].setLP1 (fc, fs); n = 1; return; }
         if (sl == 1) { for (int i = 0; i < 2; ++i) { lp[i].setLP1 (fc, fs); hp[i].setHP1 (fc, fs); } n = 2; return; }
         if (sl == 2) { for (int i = 0; i < 2; ++i) { lp[i].setLP2 (fc, fs, 0.70710678f); hp[i].setHP2 (fc, fs, 0.70710678f); } n = 2; return; }
+        if (sl == 3) { for (int i = 0; i < 4; i += 2) { lp[i].setLP1 (fc, fs); hp[i].setHP1 (fc, fs); lp[i + 1].setLP2 (fc, fs, 1.f); hp[i + 1].setHP2 (fc, fs, 1.f); } n = 4; return; }
         const float q[2] = { 0.54119610f, 1.30656296f };
         for (int i = 0; i < 4; ++i) { lp[i].setLP2 (fc, fs, q[i & 1]); hp[i].setHP2 (fc, fs, q[i & 1]); } n = 4;
     }
@@ -61,36 +62,46 @@ struct StyleDef { const char* name; Family fam; float bias, knee, hard, drv; }; 
 inline const StyleDef* styleTable()
 {
     static const StyleDef t[kNumStyles] = {
-        { "Subtle Tube", Tube, 0.10f, 1.f, 0.f, 0.5f }, { "Clean Tube", Tube, 0.15f, 1.f, 0.f, 0.8f }, { "Warm Tube", Tube, 0.25f, 0.8f, 0.f, 1.f }, { "Hot Tube", Tube, 0.35f, 0.6f, 0.1f, 1.3f }, { "Juicy Tube", Tube, 0.45f, 0.5f, 0.2f, 1.6f }, { "Broken Tube", Tube, 0.7f, 0.3f, 0.4f, 1.8f },
-        { "Subtle Tape", Tape, 0.f, 1.f, 0.f, 0.5f }, { "Clean Tape", Tape, 0.f, 0.9f, 0.f, 0.8f }, { "Warm Tape", Tape, 0.05f, 0.7f, 0.f, 1.f }, { "Extreme Tape", Tape, 0.05f, 0.4f, 0.1f, 1.6f },
-        { "Subtle Saturation", Sat, 0.f, 1.f, 0.f, 0.5f }, { "Saturation", Sat, 0.f, 0.7f, 0.f, 1.f },
-        { "Smooth Amp", Amp, 0.1f, 0.8f, 0.f, 1.f }, { "Crunch Amp", Amp, 0.15f, 0.5f, 0.2f, 1.4f }, { "Screaming Amp", Amp, 0.2f, 0.3f, 0.4f, 1.8f }, { "Classic Amp A", Amp, 0.1f, 0.6f, 0.1f, 1.2f }, { "Classic Amp B", Amp, 0.15f, 0.55f, 0.15f, 1.3f }, { "Classic Amp C", Amp, 0.1f, 0.5f, 0.2f, 1.4f }, { "Classic Amp D", Amp, 0.12f, 0.45f, 0.25f, 1.5f },
+        // Tube
+        { "Subtle Tube", Tube, 0.10f, 1.f, 0.f, 0.5f }, { "Clean Tube", Tube, 0.15f, 1.f, 0.f, 0.8f }, { "Warm Tube", Tube, 0.25f, 0.8f, 0.f, 1.f }, { "Broken Tube", Tube, 0.7f, 0.3f, 0.4f, 1.8f },
+        // Tape
+        { "Subtle Tape", Tape, 0.f, 1.f, 0.f, 0.5f }, { "Clean Tape", Tape, 0.f, 0.9f, 0.f, 0.8f }, { "Warm Tape", Tape, 0.05f, 0.7f, 0.f, 1.f }, { "Old Tape", Tape, 0.05f, 0.4f, 0.1f, 1.4f },
+        // Amp
+        { "American Amp A", Amp, 0.10f, 0.6f, 0.1f, 1.2f }, { "American Amp B", Amp, 0.15f, 0.55f, 0.15f, 1.3f }, { "British Rock Amp", Amp, 0.10f, 0.5f, 0.2f, 1.4f }, { "British Pop Amp", Amp, 0.12f, 0.6f, 0.15f, 1.2f },
+        { "Smooth Amp", Amp, 0.1f, 0.8f, 0.f, 1.f }, { "Crunchy Amp", Amp, 0.15f, 0.5f, 0.2f, 1.4f }, { "Lead Amp", Amp, 0.15f, 0.4f, 0.3f, 1.6f }, { "Screaming Amp", Amp, 0.2f, 0.3f, 0.4f, 1.8f }, { "Power Amp", Amp, 0.05f, 0.7f, 0.1f, 1.2f },
+        // Saturation
+        { "Subtle Saturation", Sat, 0.f, 1.f, 0.f, 0.5f }, { "Gentle Saturation", Sat, 0.f, 0.85f, 0.f, 0.8f }, { "Heavy Saturation", Sat, 0.f, 0.6f, 0.f, 1.3f },
+        // Transformer
         { "Subtle Transformer", Transformer, 0.f, 1.f, 0.f, 0.5f }, { "Gentle Transformer", Transformer, 0.f, 0.8f, 0.f, 0.8f }, { "Warm Transformer", Transformer, 0.f, 0.6f, 0.f, 1.2f },
-        { "Smudge", Smudge, 0.f, 0.8f, 0.f, 1.f }, { "Breakdown", Breakdown, 0.f, 0.5f, 0.3f, 1.4f }, { "Foldback", Foldback, 0.f, 1.f, 0.f, 1.f }, { "Rectify", Rectify, 0.f, 0.8f, 0.f, 1.f }, { "Destroy", Destroy, 0.f, 1.f, 0.f, 1.f },
-        { "Style 28", Sat, 0.f, 0.7f, 0.f, 1.f } };
+        // FX
+        { "Smudge", Smudge, 0.f, 0.8f, 0.f, 1.f }, { "Breakdown", Breakdown, 0.f, 0.5f, 0.3f, 1.4f }, { "Foldback", Foldback, 0.f, 1.f, 0.f, 1.f }, { "Rectify", Rectify, 0.f, 0.8f, 0.f, 1.f }, { "Destroy", Destroy, 0.f, 1.f, 0.f, 1.f } };
     return t;
 }
+// menu grouping, in the order of the style list
+inline const char* styleGroup (int i) { return i < 4 ? "Tube" : i < 8 ? "Tape" : i < 17 ? "Amp" : i < 20 ? "Saturation" : i < 23 ? "Transformer" : "FX"; }
+constexpr int kDefaultStyle = 6;   // Warm Tape
 
 // ---------------------------------------------------------------- parameters
 struct BandParams
 {
-    bool on = true; int style = 2; float drive = 0.5f;      // drive 0..1
-    float mix = 1.f, fbAmt = 0.f, fbFreq = 1000.f, dyn = 0.f;   // dyn -1 (expander/gate) .. +1 (heavy compression)
-    int toneType = 0; float toneAmt = 0.f;                   // 0 bass, 1 mid, 2 treble, 3 presence; amount -1..1
-    float levelDb = 0.f, pan = 0.f;                          // pan -1..1 (or mid/side balance)
+    bool on = true, solo = false, mute = false; int style = kDefaultStyle; float drive = 0.5f, drivePan = 0.f;   // drive 0..1, drivePan -1..1 (drive balance between the two channels)
+    float mix = 1.f, fbAmt = 0.f, fbFreq = 200.f, dyn = 0.f;   // dyn -1 (expander/gate) .. +1 (heavy compression)
+    std::array<float, 4> tone { 0.f, 0.f, 0.f, 0.f };          // bass, mid, treble, presence in dB
+    float levelDb = 0.f, pan = 0.f;                            // pan -1..1 (or mid/side balance)
 };
 struct Params
 {
-    int nBands = 1; std::array<float, kMaxBands - 1> xover { 200.f, 1000.f, 4000.f, 8000.f, 12000.f }; int slope = 2; bool ms = false;
+    int nBands = 1; std::array<float, kMaxBands - 1> xover { 150.f, 600.f, 2500.f, 6000.f, 12000.f }; std::array<int, kMaxBands - 1> slope { 2, 2, 2, 2, 2 }; bool ms = false;
+    float inGainDb = 0.f, inPan = 0.f, outGainDb = -1.f, outPan = 0.f, mix = 1.f;   // global: input/output gain, pans and dry/wet
     std::array<BandParams, kMaxBands> band;
 };
 
 // ---------------------------------------------------------------- per band, per channel state
 struct Shaper
 {
-    Biq dcHp, toneF, pre, post; std::vector<float> dl; int wp = 0; float fbState = 0.f, env = 0.f, smudgeA[4] = { 0, 0, 0, 0 }, hold = 0.f, bq = 0.f; int ctr = 0; float lastOut = 0.f;
+    Biq dcHp, toneF[4], pre, post; std::vector<float> dl; int wp = 0; float fbState = 0.f, env = 0.f, smudgeA[4] = { 0, 0, 0, 0 }, hold = 0.f, bq = 0.f; int ctr = 0; float lastOut = 0.f;
     void prepare (float fs) { dcHp.setHP1 (8.f, fs); dl.assign ((size_t) (fs / 20.f) + 4, 0.f); wp = 0; }
-    void reset() { dcHp.reset(); toneF.reset(); pre.reset(); post.reset(); std::fill (dl.begin(), dl.end(), 0.f); fbState = env = hold = bq = lastOut = 0.f; ctr = 0; for (auto& a : smudgeA) a = 0.f; }
+    void reset() { dcHp.reset(); for (auto& f : toneF) f.reset(); pre.reset(); post.reset(); std::fill (dl.begin(), dl.end(), 0.f); fbState = env = hold = bq = lastOut = 0.f; ctr = 0; for (auto& a : smudgeA) a = 0.f; }
 };
 
 inline float shape (const StyleDef& s, float x, float g)
@@ -129,18 +140,18 @@ struct Core
         const int nb = std::max (1, std::min (P.nBands, kMaxBands));
         for (auto& c : ch)
         {
-            for (int m = 0; m < nb - 1; ++m) { c.sp[(size_t) m].setup (P.xover[(size_t) m], fs, P.slope); for (int j = 0; j < kMaxBands; ++j) c.comp[(size_t) j][(size_t) m].setup (P.xover[(size_t) m], fs, P.slope); }
+            for (int m = 0; m < nb - 1; ++m) { c.sp[(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); for (int j = 0; j < kMaxBands; ++j) c.comp[(size_t) j][(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); }
             for (int b = 0; b < nb; ++b) setupTone (c.sh[(size_t) b], P.band[(size_t) b]);
         }
     }
     void setupTone (Shaper& s, const BandParams& b) const
     {
-        const float db = b.toneAmt * 12.f;
-        switch (b.toneType) { case 0: s.toneF.setLowShelf (120.f, fs, db); break; case 1: s.toneF.setPeak (1000.f, fs, 0.7f, db); break; case 2: s.toneF.setHighShelf (4000.f, fs, db); break; default: s.toneF.setHighShelf (9000.f, fs, db); break; }
+        s.toneF[0].setLowShelf (120.f, fs, b.tone[0]); s.toneF[1].setPeak (1000.f, fs, 0.7f, b.tone[1]);
+        s.toneF[2].setHighShelf (4000.f, fs, b.tone[2]); s.toneF[3].setHighShelf (9000.f, fs, b.tone[3]);
     }
 
     // one band, one sample
-    inline float band (Shaper& s, const BandParams& b, float x)
+    inline float band (Shaper& s, const BandParams& b, float x, int chan)
     {
         if (! b.on) return x;
         const StyleDef& sd = styleTable()[std::max (0, std::min (b.style, kNumStyles - 1))];
@@ -154,10 +165,11 @@ struct Core
         float rp = (float) s.wp - dsm; while (rp < 0.f) rp += (float) dn; const int i0 = (int) rp, i1 = (i0 + 1) % dn; const float fr = rp - (float) i0;
         const float fbv = s.dl[(size_t) i0] * (1.f - fr) + s.dl[(size_t) i1] * fr;
         const float in = x * dynG + fbv * b.fbAmt * 0.9f;
-        const float g = std::pow (10.f, b.drive * sd.drv * 36.f / 20.f);
+        const float dr = std::max (0.f, std::min (1.f, b.drive * (chan == 0 ? 1.f - std::max (0.f, b.drivePan) : 1.f + std::min (0.f, b.drivePan))));
+        const float g = std::pow (10.f, dr * sd.drv * 36.f / 20.f);
         float y = shape (sd, in, g);
         y *= 1.f / std::sqrt (std::max (1.f, g));          // rough automatic level compensation (to be measured)
-        y = s.dcHp.run (y); y = s.toneF.run (y);
+        y = s.dcHp.run (y); for (auto& f : s.toneF) y = f.run (y);
         s.dl[(size_t) s.wp] = std::tanh (y); s.wp = (s.wp + 1) % dn;
         return x * (1.f - b.mix) + y * b.mix;
     }
@@ -166,9 +178,14 @@ struct Core
     void process (float* l, float* r, int n)
     {
         const int nb = std::max (1, std::min (P.nBands, kMaxBands));
+        bool anySolo = false; for (int j = 0; j < nb; ++j) anySolo = anySolo || P.band[(size_t) j].solo;
+        const float ig = std::pow (10.f, P.inGainDb / 20.f), og = std::pow (10.f, P.outGainDb / 20.f);
+        auto panGains = [] (float p, float& gl, float& gr) { gl = p > 0.f ? 1.f - p : 1.f; gr = p < 0.f ? 1.f + p : 1.f; };
+        float igl, igr, ogl, ogr; panGains (P.inPan, igl, igr); panGains (P.outPan, ogl, ogr);
         for (int i = 0; i < n; ++i)
         {
-            float in[2] = { l[i], r ? r[i] : l[i] }, out[2] = { 0, 0 };
+            const float dryL = l[i], dryR = r ? r[i] : l[i];
+            float in[2] = { dryL * ig * igl, dryR * ig * igr }, out[2] = { 0, 0 };
             if (P.ms) { const float m = 0.5f * (in[0] + in[1]), s = 0.5f * (in[0] - in[1]); in[0] = m; in[1] = s; }
             for (int c = 0; c < 2; ++c)
             {
@@ -177,14 +194,18 @@ struct Core
                 {
                     float sig;
                     if (j < nb - 1) { float lo, hi; C.sp[(size_t) j].run (rest, lo, hi); sig = lo; rest = hi; } else sig = rest;
-                    sig = band (C.sh[(size_t) j], P.band[(size_t) j], sig);
-                    for (int m = j; m < nb - 1; ++m) if (m > j) { float lo, hi; C.comp[(size_t) j][(size_t) m].run (sig, lo, hi); sig = lo + hi; }   // all-pass of the crossovers above
-                    const auto& bp = P.band[(size_t) j]; const float lv = std::pow (10.f, bp.levelDb / 20.f);
+                    const auto& bp = P.band[(size_t) j];
+                    sig = band (C.sh[(size_t) j], bp, sig, c);
+                    for (int m = j + 1; m < nb - 1; ++m) { float lo, hi; C.comp[(size_t) j][(size_t) m].run (sig, lo, hi); sig = lo + hi; }   // all-pass of the crossovers above
+                    if (bp.mute || (anySolo && ! bp.solo)) continue;
+                    const float lv = std::pow (10.f, bp.levelDb / 20.f);
                     float pg = 1.f; if (c == 0) pg = bp.pan > 0.f ? 1.f - bp.pan : 1.f; else pg = bp.pan < 0.f ? 1.f + bp.pan : 1.f;
                     out[c] += sig * lv * pg;
                 }
             }
             if (P.ms) { const float L = out[0] + out[1], R = out[0] - out[1]; out[0] = L; out[1] = R; }
+            out[0] *= og * ogl; out[1] *= og * ogr;
+            out[0] = dryL * (1.f - P.mix) + out[0] * P.mix; out[1] = dryR * (1.f - P.mix) + out[1] * P.mix;   // note: the dry path is not delay-compensated yet
             l[i] = out[0]; if (r) r[i] = out[1];
         }
     }
