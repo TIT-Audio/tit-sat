@@ -13,7 +13,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
         p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "xover" + String (i + 1), 1 }, "Crossover " + String (i + 1), NormalisableRange<float> (20.f, 20000.f, 0.f, 0.3f), defX[i], AudioParameterFloatAttributes().withLabel ("Hz")));
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "slope" + String (i + 1), 1 }, "Crossover " + String (i + 1) + " slope", StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct" }, 2));
     }
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "hq", 1 }, "High quality", StringArray { "Off", "Good (8x)", "Superb (32x)" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "hq", 1 }, "Oversampling", StringArray { "Off", "2x", "4x", "8x", "16x" }, 2));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "ms", 1 }, "Mid/Side", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "linear", 1 }, "Linear phase", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "autogain", 1 }, "Auto gain", false));
@@ -34,7 +34,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
         p.push_back (std::make_unique<AudioParameterFloat> (id ("drivePan"), nm + "Drive pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("mix"), nm + "Mix", NormalisableRange<float> (0.f, 1.f, 0.001f), 1.f));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("fbAmt"), nm + "Feedback", NormalisableRange<float> (0.f, 1.f, 0.001f), 0.f));
-        p.push_back (std::make_unique<AudioParameterFloat> (id ("fbFreq"), nm + "Feedback freq", NormalisableRange<float> (20.f, 5000.f, 0.f, 0.4f), 200.f));
+        p.push_back (std::make_unique<AudioParameterFloat> (id ("fbFreq"), nm + "Feedback freq", NormalisableRange<float> (20.f, 5000.f, 0.f, 0.4f), 200.f,
+            AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 2); }).withValueFromStringFunction ([] (const String& t) { return t.getFloatValue(); })));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("dyn"), nm + "Dynamics", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
         p.push_back (dbp (bandId (b, "bass").toRawUTF8(), (nm + "Bass").toRawUTF8(), -24.f, 24.f, 0.f));
         p.push_back (dbp (bandId (b, "mid").toRawUTF8(), (nm + "Mid").toRawUTF8(), -24.f, 24.f, 0.f));
@@ -50,38 +51,36 @@ TitSatProcessor::TitSatProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "TITSAT", layout()) {}
 
-void TitSatProcessor::setupOversampling (int hq)
+// oversampling idx: 0 = off, 1..4 = 2x..16x. Nothing is allocated here: prepareToPlay made every object already.
+void TitSatProcessor::applyOversampling (int idx)
 {
-    hqNow = hq; const int stages = hq == 1 ? 3 : hq == 2 ? 5 : 0;   // 8x, 32x
-    os.reset();
-    if (stages > 0)
-    {
-        os = std::make_unique<juce::dsp::Oversampling<float>> (2, stages, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
-        os->initProcessing ((size_t) block); setLatencySamples ((int) std::lround (os->getLatencyInSamples()));
-    }
-    else setLatencySamples (0);
-    core.prepare ((float) (fs * (stages > 0 ? (double) (1 << stages) : 1.0)));
-}
-
-void TitSatProcessor::setupLinear()
-{
-    const int stages = hqNow == 1 ? 3 : hqNow == 2 ? 5 : 0;
-    juce::dsp::ProcessSpec spec { fs, (juce::uint32) block, 2 };
-    for (int j = 0; j < titsat::kMaxBands; ++j)
-    {
-        conv[(size_t) j].prepare (spec); conv[(size_t) j].reset();
-        bandBuf[(size_t) j].setSize (2, block, false, true, true);
-        osB[(size_t) j].reset();
-        if (stages > 0) { osB[(size_t) j] = std::make_unique<juce::dsp::Oversampling<float>> (2, stages, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false); osB[(size_t) j]->initProcessing ((size_t) block); }
-    }
-    xBuf.setSize (2, block, false, true, true); dryBuf.setSize (2, block, false, true, true); sumBuf.setSize (2, block, false, true, true);
-    const int osLat = os != nullptr ? (int) std::lround (os->getLatencyInSamples()) : 0;
-    linLatency = kLinDelay + osLat;
-    dryDelay.reset(); dryDelay.prepare (spec); dryDelay.setDelay ((float) linLatency);
+    idx = juce::jlimit (0, 4, idx); osNow = idx; core = &cores[(size_t) idx];
+    core->reset();
+    if (idx > 0) { osM[idx - 1]->reset(); for (auto& ob : osB) ob[idx - 1]->reset(); }
+    osLatency = idx > 0 ? juce::roundToInt (osM[idx - 1]->getLatencyInSamples()) : 0;
+    linLatency = kLinDelay + osLatency;
+    dryDelay.reset(); dryDelay.setDelay ((float) linLatency);
+    for (auto& cv : conv) cv.reset();
     kernelsValid = false;
+    setLatencySamples (linNow ? linLatency : osLatency);
 }
 
-void TitSatProcessor::prepareToPlay (double sr, int b) { fs = sr; block = b; setupOversampling (hqNow < 0 ? 0 : hqNow); setupLinear(); linNow = false; }
+void TitSatProcessor::prepareToPlay (double sr, int b)
+{
+    fs = sr; block = juce::jmax (64, b);
+    for (int i = 0; i < 5; ++i) cores[(size_t) i].prepare ((float) (fs * (double) (1 << i)));
+    using OS = juce::dsp::Oversampling<float>;
+    for (int i = 0; i < 4; ++i)
+    {
+        osM[i] = std::make_unique<OS> (2, (size_t) (i + 1), OS::filterHalfBandFIREquiripple, true, false); osM[i]->initProcessing ((size_t) block);
+        for (auto& ob : osB) { ob[i] = std::make_unique<OS> (2, (size_t) (i + 1), OS::filterHalfBandFIREquiripple, true, false); ob[i]->initProcessing ((size_t) block); }
+    }
+    juce::dsp::ProcessSpec spec { fs, (juce::uint32) block, 2 };
+    for (int j = 0; j < titsat::kMaxBands; ++j) { conv[(size_t) j].prepare (spec); conv[(size_t) j].reset(); bandBuf[(size_t) j].setSize (2, block, false, true, true); }
+    xBuf.setSize (2, block, false, true, true); dryBuf.setSize (2, block, false, true, true); sumBuf.setSize (2, block, false, true, true);
+    dryDelay.prepare (spec); agIn = agOut = 0.0; agGain = 1.f; linNow = false;
+    applyOversampling ((int) apvts.getRawParameterValue ("hq")->load());
+}
 
 titsat::Params TitSatProcessor::currentParams (float) const
 {
@@ -149,7 +148,7 @@ void TitSatProcessor::processLinear (juce::AudioBuffer<float>& b, int n, int nc,
     for (int c = 0; c < 2; ++c) { const int sc = juce::jmin (c, nc - 1); xBuf.copyFrom (c, 0, b, sc, 0, n); dryBuf.copyFrom (c, 0, b, sc, 0, n); }
     // dry path delayed by the same latency as the wet path
     for (int c = 0; c < 2; ++c) { auto* d = dryBuf.getWritePointer (c); for (int i = 0; i < n; ++i) { dryDelay.pushSample (c, d[i]); d[i] = dryDelay.popSample (c); } }
-    core.inStage (xBuf.getWritePointer (0), xBuf.getWritePointer (1), n);
+    core->inStage (xBuf.getWritePointer (0), xBuf.getWritePointer (1), n);
     sumBuf.clear (0, n);
     for (int j = 0; j < nb; ++j)
     {
@@ -157,16 +156,17 @@ void TitSatProcessor::processLinear (juce::AudioBuffer<float>& b, int n, int nc,
         for (int c = 0; c < 2; ++c) bb.copyFrom (c, 0, xBuf, c, 0, n);
         { juce::dsp::AudioBlock<float> blk (bb.getArrayOfWritePointers(), 2, (size_t) n); juce::dsp::ProcessContextReplacing<float> ctx (blk); conv[(size_t) j].process (ctx); }
         juce::dsp::AudioBlock<float> blk (bb.getArrayOfWritePointers(), 2, (size_t) n);
-        if (osB[(size_t) j] != nullptr)
+        if (osNow > 0)
         {
-            auto up = osB[(size_t) j]->processSamplesUp (blk);
-            core.bandStage (j, up.getChannelPointer (0), up.getChannelPointer (1), (int) up.getNumSamples());
-            osB[(size_t) j]->processSamplesDown (blk);
+            auto& ob = *osB[j][osNow - 1];
+            auto up = ob.processSamplesUp (blk);
+            core->bandStage (j, up.getChannelPointer (0), up.getChannelPointer (1), (int) up.getNumSamples());
+            ob.processSamplesDown (blk);
         }
-        else core.bandStage (j, bb.getWritePointer (0), bb.getWritePointer (1), n);
+        else core->bandStage (j, bb.getWritePointer (0), bb.getWritePointer (1), n);
         for (int c = 0; c < 2; ++c) sumBuf.addFrom (c, 0, bb, c, 0, n);
     }
-    core.outStage (sumBuf.getWritePointer (0), sumBuf.getWritePointer (1), dryBuf.getReadPointer (0), dryBuf.getReadPointer (1), n);
+    core->outStage (sumBuf.getWritePointer (0), sumBuf.getWritePointer (1), dryBuf.getReadPointer (0), dryBuf.getReadPointer (1), n);
     for (int c = 0; c < nc; ++c) b.copyFrom (c, 0, sumBuf, c, 0, n);
 }
 
@@ -175,22 +175,23 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
     juce::ScopedNoDenormals nd;
     const int n = b.getNumSamples(), nc = juce::jmin (2, b.getNumChannels()); if (nc < 1 || n < 1) return;
     const int hq = (int) apvts.getRawParameterValue ("hq")->load();
-    if (hq != hqNow) { setupOversampling (hq); setupLinear(); if (linNow) setLatencySamples (linLatency); }
+    if (hq != osNow) applyOversampling (hq);
     const auto params = currentParams (0.f);
-    core.setParams (params);
+    core->setParams (params);
     const bool lin = apvts.getRawParameterValue ("linear")->load() > 0.5f && n <= block;
-    if (lin != linNow) { linNow = lin; if (lin) { setLatencySamples (linLatency); for (auto& cv : conv) cv.reset(); dryDelay.reset(); kernelsValid = false; } else { const int osLat = os != nullptr ? (int) std::lround (os->getLatencyInSamples()) : 0; setLatencySamples (osLat); } }
+    if (lin != linNow) { linNow = lin; dryDelay.reset(); for (auto& cv : conv) cv.reset(); kernelsValid = false; setLatencySamples (lin ? linLatency : osLatency); }
     const bool ag = apvts.getRawParameterValue ("autogain")->load() > 0.5f;
     double pin = 0.0; if (ag) { for (int ch = 0; ch < nc; ++ch) { const auto* d = b.getReadPointer (ch); for (int i = 0; i < n; ++i) pin += (double) d[i] * d[i]; } pin /= (double) (n * nc); }
     if (lin) processLinear (b, n, nc, params);
-    else if (os != nullptr)
+    else if (osNow > 0)
     {
+        auto& ob = *osM[osNow - 1];
         juce::dsp::AudioBlock<float> blk (b.getArrayOfWritePointers(), (size_t) nc, (size_t) n);
-        auto up = os->processSamplesUp (blk);
-        core.process (up.getChannelPointer (0), nc > 1 ? up.getChannelPointer (1) : nullptr, (int) up.getNumSamples());
-        os->processSamplesDown (blk);
+        auto up = ob.processSamplesUp (blk);
+        core->process (up.getChannelPointer (0), nc > 1 ? up.getChannelPointer (1) : nullptr, (int) up.getNumSamples());
+        ob.processSamplesDown (blk);
     }
-    else core.process (b.getWritePointer (0), nc > 1 ? b.getWritePointer (1) : nullptr, n);
+    else core->process (b.getWritePointer (0), nc > 1 ? b.getWritePointer (1) : nullptr, n);
     if (ag)
     {
         // auto gain: keep the output as loud as the input (slow, ~0.5 s energy average; the OUTPUT knob stays on top of it)

@@ -37,20 +37,22 @@ public:
     static constexpr int kLinTaps = 2049, kLinDelay = 1024;
 private:
     titsat::Params currentParams (float fsCore) const;
-    void setupOversampling (int hq);
+    void applyOversampling (int idx);
     int abIndex = 0; juce::ValueTree abSlot[2]; bool abInit = false;
-    double fs = 48000.0; int block = 512, hqNow = -1;
-    titsat::Core core;
-    std::unique_ptr<juce::dsp::Oversampling<float>> os;
+    double fs = 48000.0; int block = 512, osNow = -1;
+    // oversampling (Off, 2x, 4x, 8x, 16x): everything is allocated in prepareToPlay, changing it only switches objects
+    std::array<titsat::Core, 5> cores;
+    titsat::Core* core = &cores[0];
+    std::unique_ptr<juce::dsp::Oversampling<float>> osM[4];
     // linear-phase mode: FIR band splitting at the base rate, every band oversampled on its own
     void setupLinear();
     void updateKernels (const titsat::Params& p);
     void processLinear (juce::AudioBuffer<float>& b, int n, int nc, const titsat::Params& p);
     std::array<juce::dsp::Convolution, titsat::kMaxBands> conv;
-    std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, titsat::kMaxBands> osB;
+    std::unique_ptr<juce::dsp::Oversampling<float>> osB[titsat::kMaxBands][4];
     std::array<juce::AudioBuffer<float>, titsat::kMaxBands> bandBuf;
     juce::AudioBuffer<float> xBuf, dryBuf, sumBuf;
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 1 << 16 };
     double agIn = 0.0, agOut = 0.0; float agGain = 1.f;   // auto gain: slow energy of input / output and the applied gain
-    std::array<float, 11> kernelKey {}; bool linNow = false; int linLatency = 0; bool kernelsValid = false;
+    std::array<float, 11> kernelKey {}; bool linNow = false; int linLatency = 0, osLatency = 0; bool kernelsValid = false;
 };

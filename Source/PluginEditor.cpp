@@ -127,7 +127,7 @@ void TitSatEditor::selectBand (int b)
 {
     sel = juce::jlimit (0, (int) param ("bands") - 1, b);
     auto id = [this] (const char* n) { return TitSatProcessor::bandId (sel, n); };
-    addKnob (drive, id ("drive"), "DRIVE"); addKnob (mix, id ("mix"), "MIX"); addKnob (fbAmt, id ("fbAmt"), "FEEDBACK"); addKnob (fbFreq, id ("fbFreq"), "FREQ");
+    addKnob (drive, id ("drive"), "DRIVE"); addKnob (mix, id ("mix"), "MIX"); addKnob (fbAmt, id ("fbAmt"), "FEEDBACK"); addKnob (fbFreq, id ("fbFreq"), "FREQ"); fbFreq.s.setNumDecimalPlacesToDisplay (2);
     addKnob (dyn, id ("dyn"), "DYNAMICS"); addKnob (level, id ("level"), "LEVEL");
     addKnob (bass, id ("bass"), "BASS", false); addKnob (mid, id ("mid"), "MID", false); addKnob (treble, id ("treble"), "TREBLE", false); addKnob (presence, id ("presence"), "PRES", false);
     for (Knob* k : { &bass, &mid, &treble, &presence }) k->s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -150,8 +150,8 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     linBtn.setClickingTogglesState (true); linBtn.setTooltip ("Linear phase band splitting (adds latency)");
     hqBtn.onClick = [this]
     {
-        juce::PopupMenu m; const int cur = (int) param ("hq"); const char* nm[] = { "Off", "Good (8x)", "Superb (32x)" };
-        for (int i = 0; i < 3; ++i) m.addItem (i + 1, nm[i], true, i == cur);
+        juce::PopupMenu m; const int cur = (int) param ("hq"); const char* nm[] = { "Off", "2x", "4x", "8x", "16x" };
+        for (int i = 0; i < 5; ++i) m.addItem (i + 1, nm[i], true, i == cur);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&hqBtn), [this] (int r) { if (r > 0) setParam ("hq", (float) (r - 1)); });
     };
     msA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "ms", msBtn);
@@ -219,7 +219,7 @@ void TitSatEditor::showPresetMenu()
 
 void TitSatEditor::timerCallback()
 {
-    hqBtn.setButtonText ("HQ: " + juce::String (juce::StringArray { "Off", "Good", "Superb" }[(int) param ("hq")]));
+    hqBtn.setButtonText ("OS: " + juce::String (juce::StringArray { "Off", "2x", "4x", "8x", "16x" }[(int) param ("hq")]));
     styleBtn.setButtonText (titsat::styleTable()[(int) param (TitSatProcessor::bandId (sel, "style"))].name);
     const int nb = (int) param ("bands"); if (sel >= nb) selectBand (nb - 1);
     repaint();
