@@ -7,6 +7,10 @@
 #include <vector>
 #include <array>
 #include <algorithm>
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+ #include <emmintrin.h>
+ #define TITSAT_SSE 1
+#endif
 
 namespace titsat
 {
@@ -132,11 +136,52 @@ inline void applyGain (int mode, float g1, float g2, float pl, float pr, float& 
 }
 
 // ---------------------------------------------------------------- per band, per channel state
+// The linear filters that follow the saturator of one band, for both channels at once (lane 0 = first channel, lane 1 = second):
+// 11 voicing peaks, the 8 Hz high-pass and 4 tone filters. A filter that does nothing in a lane is an exact pass-through there,
+// and a slot nobody uses is skipped, so a band only pays for the filters it really has. Two channels run in one SSE operation.
+struct PairF
+{
+    static constexpr int NF = 16;   // 0..10 voicing peaks, 11 high-pass, 12..15 tone
+    struct alignas(16) F { float b0[4] = { 1, 1, 1, 1 }, b1[4] = {}, b2[4] = {}, a1[4] = {}, a2[4] = {}, z1[4] = {}, z2[4] = {}; };
+    F f[NF]; bool used[NF][2] = {}; int act[NF] = {}, nAct = 0;
+    void clearAll() { for (auto& q : f) q = F(); for (auto& u : used) u[0] = u[1] = false; nAct = 0; }
+    void resetState() { for (auto& q : f) for (int l = 0; l < 4; ++l) q.z1[l] = q.z2[l] = 0.f; }
+    void set (int k, int lane, const Biq& q) { auto& x = f[k]; x.b0[lane] = q.b0; x.b1[lane] = q.b1; x.b2[lane] = q.b2; x.a1[lane] = q.a1; x.a2[lane] = q.a2; used[k][lane] = true; }
+    void off (int k, int lane)
+    {
+        if (! used[k][lane]) return; auto& x = f[k]; x.b0[lane] = 1.f; x.b1[lane] = x.b2[lane] = x.a1[lane] = x.a2[lane] = 0.f; x.z1[lane] = x.z2[lane] = 0.f; used[k][lane] = false;
+    }
+    void rebuild() { nAct = 0; for (int k = 0; k < NF; ++k) if (used[k][0] || used[k][1]) act[nAct++] = k; }
+    inline void run (float& y0, float& y1)
+    {
+#ifdef TITSAT_SSE
+        __m128 x = _mm_set_ps (0.f, 0.f, y1, y0);
+        for (int n = 0; n < nAct; ++n)
+        {
+            F& q = f[act[n]];
+            const __m128 y = _mm_add_ps (_mm_mul_ps (_mm_load_ps (q.b0), x), _mm_load_ps (q.z1));
+            _mm_store_ps (q.z1, _mm_add_ps (_mm_sub_ps (_mm_mul_ps (_mm_load_ps (q.b1), x), _mm_mul_ps (_mm_load_ps (q.a1), y)), _mm_load_ps (q.z2)));
+            _mm_store_ps (q.z2, _mm_sub_ps (_mm_mul_ps (_mm_load_ps (q.b2), x), _mm_mul_ps (_mm_load_ps (q.a2), y)));
+            x = y;
+        }
+        y0 = _mm_cvtss_f32 (x); y1 = _mm_cvtss_f32 (_mm_shuffle_ps (x, x, 1));
+#else
+        float v[2] = { y0, y1 };
+        for (int n = 0; n < nAct; ++n)
+        {
+            F& q = f[act[n]];
+            for (int l = 0; l < 2; ++l) { const float x = v[l], y = q.b0[l] * x + q.z1[l]; q.z1[l] = q.b1[l] * x - q.a1[l] * y + q.z2[l]; q.z2[l] = q.b2[l] * x - q.a2[l] * y; v[l] = y; }
+        }
+        y0 = v[0]; y1 = v[1];
+#endif
+    }
+};
+
 struct Shaper
 {
-    Biq dcHp, toneF[4], pre, post, eq[11]; bool eqOn[11] = {}; int eqStyle = -1; std::vector<float> dl; int wp = 0; float lastDr = -1.f, gc = 1.f, ogc = 1.f; int lastSt = -1; bool fbCleared = false; float fbState = 0.f, env = 0.f, smudgeA[4] = { 0, 0, 0, 0 }, hold = 0.f, bq = 0.f; int ctr = 0; float lastOut = 0.f;
-    void prepare (float fs) { eqStyle = -1; lastSt = -1; fbCleared = false; dcHp.setHP1 (8.f, fs); dl.assign ((size_t) (fs / 20.f) + 4, 0.f); wp = 0; }
-    void reset() { dcHp.reset(); for (auto& f : toneF) f.reset(); for (auto& f : eq) f.reset(); pre.reset(); post.reset(); std::fill (dl.begin(), dl.end(), 0.f); fbState = env = hold = bq = lastOut = 0.f; ctr = 0; for (auto& a : smudgeA) a = 0.f; }
+    Biq pre, post; std::vector<float> dl; int wp = 0; float lastDr = -1.f, gc = 1.f, ogc = 1.f; int lastSt = -1; bool fbCleared = false; float fbState = 0.f, env = 0.f, smudgeA[4] = { 0, 0, 0, 0 }, hold = 0.f, bq = 0.f; int ctr = 0; float lastOut = 0.f;
+    void prepare (float fs) { lastSt = -1; fbCleared = false; dl.assign ((size_t) (fs / 20.f) + 4, 0.f); wp = 0; }
+    void reset() { pre.reset(); post.reset(); std::fill (dl.begin(), dl.end(), 0.f); fbState = env = hold = bq = lastOut = 0.f; ctr = 0; for (auto& a : smudgeA) a = 0.f; }
 };
 
 // v / (1 + |v|^p)^(1/p), safe for very large inputs
@@ -192,9 +237,10 @@ struct Core
         std::array<Shaper, kMaxBands> sh;
     };
     std::array<Chan, 2> ch;
+    std::array<PairF, kMaxBands> pf;
 
-    void prepare (float sampleRate) { shapeTables().build(); fs = sampleRate; curSlope = -1; envA = 1.f - std::exp (-1.f / (0.002f * fs)); envR = 1.f - std::exp (-1.f / (0.15f * fs)); for (auto& c : ch) for (auto& s : c.sh) s.prepare (fs); update(); reset(); }
-    void reset() { for (auto& c : ch) { for (auto& s : c.sp) s.reset(); for (auto& a : c.comp) for (auto& s : a) s.reset(); for (auto& s : c.sh) s.reset(); } }
+    void prepare (float sampleRate) { shapeTables().build(); fs = sampleRate; curSlope = -1; envA = 1.f - std::exp (-1.f / (0.002f * fs)); envR = 1.f - std::exp (-1.f / (0.15f * fs)); for (auto& c : ch) for (auto& s : c.sh) s.prepare (fs); for (auto& q : pf) q.clearAll(); update(); reset(); }
+    void reset() { for (auto& c : ch) { for (auto& s : c.sp) s.reset(); for (auto& a : c.comp) for (auto& s : a) s.reset(); for (auto& s : c.sh) s.reset(); } for (auto& q : pf) q.resetState(); }
     void setParams (const Params& p) { P = p; update(); }
     float lvG[kMaxBands][4] = {};
 
@@ -204,24 +250,28 @@ struct Core
         for (auto& c : ch)
         {
             for (int m = 0; m < nb - 1; ++m) { c.sp[(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); for (int j = 0; j < kMaxBands; ++j) c.comp[(size_t) j][(size_t) m].setup (P.xover[(size_t) m], fs, P.slope[(size_t) m]); }
-            for (int b = 0; b < nb; ++b) setupTone (c.sh[(size_t) b], P.band[(size_t) b].set[(size_t) setIndex (P.band[(size_t) b], (int) (&c - &ch[0]))]);
+            for (int b = 0; b < nb; ++b) setupTone (pf[(size_t) b], (int) (&c - &ch[0]), P.band[(size_t) b].set[(size_t) setIndex (P.band[(size_t) b], (int) (&c - &ch[0]))]);
         }
+        for (int b = 0; b < nb; ++b) pf[(size_t) b].rebuild();
         for (int b = 0; b < kMaxBands; ++b) for (int k = 0; k < 4; ++k) lvG[b][k] = std::pow (10.f, P.band[(size_t) b].set[(size_t) k].levelDb / 20.f);
     }
-    void setupEq (Shaper& s, int style) const
+    // filters of one band and channel (lane): voicing peaks of the style, high-pass and tone; a filter with no effect is switched off
+    void setupTone (PairF& pfb, int lane, const SetP& b) const
     {
-        if (s.eqStyle == style) return; s.eqStyle = style; const StyleDef& sd = styleTable()[std::max (0, std::min (style, kNumStyles - 1))];
-        for (int i = 0; i < 11; ++i) { s.eqOn[i] = std::fabs (sd.eq[i]) > 0.15f; if (s.eqOn[i]) s.eq[i].setPeak (kEqFreq[i], fs, 1.2f, sd.eq[i]); }
-    }
-    void setupTone (Shaper& s, const SetP& b) const
-    {
-        setupEq (s, b.style);
-        s.toneF[0].setLowShelf (119.f, fs, b.tone[0], 0.465f); s.toneF[1].setPeak (600.f, fs, 0.335f, b.tone[1]);
-        s.toneF[2].setHighShelf (2504.f, fs, b.tone[2], 0.549f); s.toneF[3].setHighShelf (6992.f, fs, b.tone[3], 0.695f);
+        if (! b.on) { for (int k = 0; k < PairF::NF; ++k) pfb.off (k, lane); return; }
+        const StyleDef& sd = styleTable()[std::max (0, std::min (b.style, kNumStyles - 1))]; Biq q;
+        for (int i = 0; i < 11; ++i) { if (std::fabs (sd.eq[i]) > 0.15f) { q.setPeak (kEqFreq[i], fs, 1.2f, sd.eq[i]); pfb.set (i, lane, q); } else pfb.off (i, lane); }
+        q.setHP1 (8.f, fs); pfb.set (11, lane, q);
+        auto tone = [&] (int k, float db) { if (std::fabs (db) > 1e-4f) { pfb.set (12 + k, lane, q); } else pfb.off (12 + k, lane); };
+        q.setLowShelf (119.f, fs, b.tone[0], 0.465f); tone (0, b.tone[0]);
+        q.setPeak (600.f, fs, 0.335f, b.tone[1]); tone (1, b.tone[1]);
+        q.setHighShelf (2504.f, fs, b.tone[2], 0.549f); tone (2, b.tone[2]);
+        q.setHighShelf (6992.f, fs, b.tone[3], 0.695f); tone (3, b.tone[3]);
     }
 
-    // one band, one sample
-    inline float band (Shaper& s, const SetP& b, float x, int chan, float dpan)
+    // one band, one sample, in two parts: bandPre = dynamics, feedback input and saturator (returns the signal before the linear filters),
+    // bandPost = feedback write and dry/wet. The linear filters run in between, for both channels together (PairF).
+    inline float bandPre (Shaper& s, const SetP& b, float x, int chan, float dpan)
     {
         if (! b.on) return x;
         const int stIdx = std::max (0, std::min (b.style, kNumStyles - 1)); const StyleDef& sd = styleTable()[stIdx];
@@ -255,10 +305,12 @@ struct Core
             s.gc = std::pow (10.f, (kG0 + (sd.gDb - kG0) * driveCurveG (dr)) / 20.f); s.ogc = std::pow (10.f, (kO0 + (sd.outDb - kO0) * driveCurveO (dr)) / 20.f);
         }
         const float g = s.gc, og = s.ogc;
-        float y = shapeFast (stIdx, sd, in * g) * og;
-        for (int i = 0; i < 11; ++i) if (s.eqOn[i]) y = s.eq[i].run (y);
-        y = s.dcHp.run (y); for (auto& f : s.toneF) y = f.run (y);
-        if (fbOn) { s.dl[(size_t) s.wp] = std::tanh (y); if (++s.wp >= dn) s.wp = 0; }
+        return shapeFast (stIdx, sd, in * g) * og;
+    }
+    inline float bandPost (Shaper& s, const SetP& b, float x, float y)
+    {
+        if (! b.on) return x;
+        if (b.fbAmt != 0.f) { const int dn = (int) s.dl.size(); s.dl[(size_t) s.wp] = std::tanh (y); if (++s.wp >= dn) s.wp = 0; }
         return x * (1.f - b.mix) + y * b.mix;
     }
 
@@ -277,15 +329,24 @@ struct Core
     // one band on both channels: stereo (same settings on both), left/right (own settings each) or mid/side (own settings each)
     inline void bandPair (int j, const BandParams& bp, float& a, float& b)
     {
-        auto& s0 = ch[0].sh[(size_t) j]; auto& s1 = ch[1].sh[(size_t) j];
-        if (bp.mode == 1) { a = band (s0, bp.set[0], a, 0, 0.f) * lvG[j][0]; b = band (s1, bp.set[1], b, 1, 0.f) * lvG[j][1]; }
+        auto& s0 = ch[0].sh[(size_t) j]; auto& s1 = ch[1].sh[(size_t) j]; auto& q = pf[(size_t) j];
+        if (bp.mode == 1)
+        {
+            const float xa = a, xb = b; float ya = bandPre (s0, bp.set[0], xa, 0, 0.f), yb = bandPre (s1, bp.set[1], xb, 1, 0.f);
+            q.run (ya, yb); a = bandPost (s0, bp.set[0], xa, ya) * lvG[j][0]; b = bandPost (s1, bp.set[1], xb, yb) * lvG[j][1];
+        }
         else if (bp.mode == 2)
         {
-            float m = 0.5f * (a + b), sd = 0.5f * (a - b);
-            m = band (s0, bp.set[2], m, 0, 0.f) * lvG[j][2]; sd = band (s1, bp.set[3], sd, 1, 0.f) * lvG[j][3];
-            a = m + sd; b = m - sd;
+            const float m = 0.5f * (a + b), sd = 0.5f * (a - b);
+            float ym = bandPre (s0, bp.set[2], m, 0, 0.f), ys = bandPre (s1, bp.set[3], sd, 1, 0.f);
+            q.run (ym, ys); const float mo = bandPost (s0, bp.set[2], m, ym) * lvG[j][2], so = bandPost (s1, bp.set[3], sd, ys) * lvG[j][3];
+            a = mo + so; b = mo - so;
         }
-        else { a = band (s0, bp.set[0], a, 0, bp.drivePan) * lvG[j][0]; b = band (s1, bp.set[0], b, 1, bp.drivePan) * lvG[j][0]; }
+        else
+        {
+            const float xa = a, xb = b; float ya = bandPre (s0, bp.set[0], xa, 0, bp.drivePan), yb = bandPre (s1, bp.set[0], xb, 1, bp.drivePan);
+            q.run (ya, yb); a = bandPost (s0, bp.set[0], xa, ya) * lvG[j][0]; b = bandPost (s1, bp.set[0], xb, yb) * lvG[j][0];
+        }
     }
     void bandStage (int j, float* l, float* r, int n)
     {
