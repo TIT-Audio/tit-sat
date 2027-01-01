@@ -136,7 +136,7 @@ private:
             __m128 a0 = _mm_setzero_ps (), a1 = _mm_setzero_ps ();
             for (int j = 0; j < pairs; ++j)
             {
-                const __m128 g = _mm_load_ps (g4 + 4 * j);
+                const __m128 g = _mm_loadu_ps (g4 + 4 * j);
                 a0 = _mm_add_ps (a0, _mm_mul_ps (g, _mm_add_ps (_mm_loadu_ps (x + i + j), _mm_loadu_ps (x + i + M - j))));
                 a1 = _mm_add_ps (a1, _mm_mul_ps (g, _mm_add_ps (_mm_loadu_ps (x + i + 4 + j), _mm_loadu_ps (x + i + 4 + M - j))));
             }
@@ -145,7 +145,7 @@ private:
         for (; i + 4 <= n; i += 4)
         {
             __m128 a0 = _mm_setzero_ps ();
-            for (int j = 0; j < pairs; ++j) a0 = _mm_add_ps (a0, _mm_mul_ps (_mm_load_ps (g4 + 4 * j), _mm_add_ps (_mm_loadu_ps (x + i + j), _mm_loadu_ps (x + i + M - j))));
+            for (int j = 0; j < pairs; ++j) a0 = _mm_add_ps (a0, _mm_mul_ps (_mm_loadu_ps (g4 + 4 * j), _mm_add_ps (_mm_loadu_ps (x + i + j), _mm_loadu_ps (x + i + M - j))));
             _mm_storeu_ps (y + i, a0);
         }
 #endif
