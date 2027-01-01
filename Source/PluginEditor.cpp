@@ -239,7 +239,6 @@ void TitSatEditor::paint (juce::Graphics& g)
 void TitSatEditor::paintContent (juce::Graphics& g)
 {
     g.setColour (juce::Colours::white); g.setFont (juce::FontOptions (24.f, juce::Font::bold)); g.drawText ("TIT EXCITER", 22, 8, 200, 30, juce::Justification::centredLeft);
-    g.setColour (juce::Colours::white.withAlpha (0.7f)); g.setFont (juce::FontOptions (13.f)); g.drawText ("Saturation", 134, 12, 200, 30, juce::Justification::centredLeft);
     for (auto r : { strip, bar }) { g.setColour (juce::Colour (0x44000000)); g.fillRoundedRectangle (r.toFloat(), 10.f); g.setColour (juce::Colour (0x55ffffff)); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 10.f, 1.f); }
 }
 
