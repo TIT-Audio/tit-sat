@@ -283,7 +283,7 @@ void TitSatEditor::timerCallback()
     if (analyzerMode == 1 || analyzerMode == 3) specPre.update (17.f / 30.f);
     if (analyzerMode == 2 || analyzerMode == 3) specPost.update (17.f / 30.f);
     hqBtn.setButtonText ("OS: " + juce::String (juce::StringArray { "Off", "2x", "4x", "8x", "16x" }[(int) param ("hq")]));
-    chanBtn.setButtonText (juce::String ((const char*[]) { "CH: L+R", "CH: L", "CH: R", "CH: M", "CH: S" }[(int) param (TitSatProcessor::bandId (sel, "chan"))]));
+    { static const char* chTxt[] = { "CH: L+R", "CH: L", "CH: R", "CH: M", "CH: S" }; chanBtn.setButtonText (chTxt[juce::jlimit (0, 4, (int) param (TitSatProcessor::bandId (sel, "chan")))]); }
     styleBtn.setButtonText (titsat::styleTable()[(int) param (TitSatProcessor::bandId (sel, "style"))].name);
     const int nb = (int) param ("bands"); if (sel >= nb) selectBand (nb - 1);
     repaint();
