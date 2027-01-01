@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "TitSatCore.h"
+#include "LinConv.h"
 
 class TitSatProcessor : public juce::AudioProcessor
 {
@@ -34,7 +35,7 @@ public:
     void selectAB (int i); void copyToOther(); int currentAB() const { return abIndex; }
     bool addBandAt (float freq); void removeBand (int b); void copyBand (int from, int to);
     static juce::String bandId (int band, const char* name) { return "b" + juce::String (band + 1) + "_" + name; }
-    static constexpr int kLinTaps = 2049, kLinDelay = 1024;
+    static constexpr int kLinTaps = 2049, kLinDelay = 1024, kLinBlock = 256;
 private:
     titsat::Params currentParams (float fsCore) const;
     void applyOversampling (int idx);
@@ -48,7 +49,8 @@ private:
     void setupLinear();
     void updateKernels (const titsat::Params& p);
     void processLinear (juce::AudioBuffer<float>& b, int n, int nc, const titsat::Params& p);
-    std::array<juce::dsp::Convolution, titsat::kMaxBands> conv;
+    std::array<titsat::LinConv, titsat::kMaxBands> linConv;
+    int sinceDesign = 1 << 20; std::vector<std::complex<float>> dsA, dsB; std::vector<float> kTmp;
     std::unique_ptr<juce::dsp::Oversampling<float>> osB[titsat::kMaxBands][4];
     std::array<juce::AudioBuffer<float>, titsat::kMaxBands> bandBuf;
     juce::AudioBuffer<float> xBuf, dryBuf, sumBuf;

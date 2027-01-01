@@ -107,7 +107,8 @@ constexpr int kDefaultStyle = 6;   // Warm Tape
 // ---------------------------------------------------------------- parameters
 struct BandParams
 {
-    bool on = true, solo = false, mute = false; int style = kDefaultStyle; float drive = 0.5f, drivePan = 0.f;   // drive 0..1, drivePan -1..1 (drive balance between the two channels)
+    bool on = true, solo = false, mute = false; int chan = 0;   // chan: 0 stereo, 1 left only, 2 right only, 3 mid only, 4 side only
+    int style = kDefaultStyle; float drive = 0.5f, drivePan = 0.f;   // drive 0..1, drivePan -1..1 (drive balance between the two channels)
     float mix = 1.f, fbAmt = 0.f, fbFreq = 200.f, dyn = 0.f;   // dyn -1 (expander/gate) .. +1 (heavy compression)
     std::array<float, 4> tone { 0.f, 0.f, 0.f, 0.f };          // bass, mid, treble, presence in dB
     float levelDb = 0.f, pan = 0.f;                            // pan -1..1 (or mid/side balance)
@@ -260,6 +261,19 @@ struct Core
             l[i] = a; r[i] = b;
         }
     }
+    // one band on both channels, with the channel mode of the band (stereo / left / right / mid / side)
+    inline void bandPair (int j, const BandParams& bp, float& a, float& b)
+    {
+        auto& s0 = ch[0].sh[(size_t) j]; auto& s1 = ch[1].sh[(size_t) j];
+        switch (bp.chan)
+        {
+            case 1: a = band (s0, bp, a, 0); break;
+            case 2: b = band (s1, bp, b, 1); break;
+            case 3: { float m = 0.5f * (a + b); const float sd = 0.5f * (a - b); m = band (s0, bp, m, 0); a = m + sd; b = m - sd; break; }
+            case 4: { const float m = 0.5f * (a + b); float sd = 0.5f * (a - b); sd = band (s1, bp, sd, 1); a = m + sd; b = m - sd; break; }
+            default: a = band (s0, bp, a, 0); b = band (s1, bp, b, 1); break;
+        }
+    }
     void bandStage (int j, float* l, float* r, int n)
     {
         const int nb = std::max (1, std::min (P.nBands, kMaxBands));
@@ -269,7 +283,7 @@ struct Core
         const float pgl = bp.pan > 0.f ? 1.f - bp.pan : 1.f, pgr = bp.pan < 0.f ? 1.f + bp.pan : 1.f;
         for (int i = 0; i < n; ++i)
         {
-            const float a = band (ch[0].sh[(size_t) j], bp, l[i], 0), b = band (ch[1].sh[(size_t) j], bp, r[i], 1);
+            float a = l[i], b = r[i]; bandPair (j, bp, a, b);
             l[i] = gated ? 0.f : a * lv * pgl; r[i] = gated ? 0.f : b * lv * pgr;
         }
     }
@@ -294,26 +308,31 @@ struct Core
         const float ig = std::pow (10.f, P.inGainDb / 20.f), og = std::pow (10.f, P.outGainDb / 20.f);
         auto panGains = [] (float p, float& gl, float& gr) { gl = p > 0.f ? 1.f - p : 1.f; gr = p < 0.f ? 1.f + p : 1.f; };
         float igl, igr, ogl, ogr; panGains (P.inPan, igl, igr); panGains (P.outPan, ogl, ogr);
+        float lvA[kMaxBands], pgA[kMaxBands][2];
+        for (int j = 0; j < nb; ++j) { const auto& bp = P.band[(size_t) j]; lvA[j] = std::pow (10.f, bp.levelDb / 20.f); pgA[j][0] = bp.pan > 0.f ? 1.f - bp.pan : 1.f; pgA[j][1] = bp.pan < 0.f ? 1.f + bp.pan : 1.f; }
         for (int i = 0; i < n; ++i)
         {
             const float dryL = l[i], dryR = r ? r[i] : l[i];
             float in[2] = { dryL * ig * igl, dryR * ig * igr }, out[2] = { 0, 0 };
             if (P.ms) { const float m = 0.5f * (in[0] + in[1]), s = 0.5f * (in[0] - in[1]); in[0] = m; in[1] = s; }
+            float sg[2][kMaxBands];
             for (int c = 0; c < 2; ++c)
             {
                 auto& C = ch[(size_t) c]; float rest = in[c];
                 for (int j = 0; j < nb; ++j)
                 {
-                    float sig;
-                    if (j < nb - 1) { float lo, hi; C.sp[(size_t) j].run (rest, lo, hi); sig = lo; rest = hi; } else sig = rest;
-                    const auto& bp = P.band[(size_t) j];
-                    sig = band (C.sh[(size_t) j], bp, sig, c);
-                    for (int m = j + 1; m < nb - 1; ++m) { float lo, hi; C.comp[(size_t) j][(size_t) m].run (sig, lo, hi); sig = lo + hi; }   // all-pass of the crossovers above
-                    if (bp.mute || (anySolo && ! bp.solo)) continue;
-                    const float lv = std::pow (10.f, bp.levelDb / 20.f);
-                    float pg = 1.f; if (c == 0) pg = bp.pan > 0.f ? 1.f - bp.pan : 1.f; else pg = bp.pan < 0.f ? 1.f + bp.pan : 1.f;
-                    out[c] += sig * lv * pg;
+                    if (j < nb - 1) { float lo, hi; C.sp[(size_t) j].run (rest, lo, hi); sg[c][j] = lo; rest = hi; } else sg[c][j] = rest;
                 }
+            }
+            for (int j = 0; j < nb; ++j)
+            {
+                const auto& bp = P.band[(size_t) j];
+                float v[2] = { sg[0][j], sg[1][j] };
+                bandPair (j, bp, v[0], v[1]);
+                for (int c = 0; c < 2; ++c)
+                    for (int m = j + 1; m < nb - 1; ++m) { float lo, hi; ch[(size_t) c].comp[(size_t) j][(size_t) m].run (v[c], lo, hi); v[c] = lo + hi; }   // all-pass of the crossovers above
+                if (bp.mute || (anySolo && ! bp.solo)) continue;
+                for (int c = 0; c < 2; ++c) out[c] += v[c] * lvA[j] * pgA[j][c];
             }
             if (P.ms) { const float L = out[0] + out[1], R = out[0] - out[1]; out[0] = L; out[1] = R; }
             out[0] *= og * ogl; out[1] *= og * ogr;

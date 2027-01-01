@@ -127,7 +127,7 @@ void TitSatEditor::selectBand (int b)
 {
     sel = juce::jlimit (0, (int) param ("bands") - 1, b);
     auto id = [this] (const char* n) { return TitSatProcessor::bandId (sel, n); };
-    addKnob (drive, id ("drive"), "DRIVE"); addKnob (mix, id ("mix"), "MIX"); addKnob (fbAmt, id ("fbAmt"), "FEEDBACK"); addKnob (fbFreq, id ("fbFreq"), "FREQ"); fbFreq.s.setNumDecimalPlacesToDisplay (2);
+    addKnob (drive, id ("drive"), "DRIVE"); addKnob (drivePan, id ("drivePan"), "DRIVE PAN"); addKnob (pan, id ("pan"), "BAND PAN"); addKnob (mix, id ("mix"), "MIX"); addKnob (fbAmt, id ("fbAmt"), "FEEDBACK"); addKnob (fbFreq, id ("fbFreq"), "FREQ"); fbFreq.s.setNumDecimalPlacesToDisplay (2);
     addKnob (dyn, id ("dyn"), "DYNAMICS"); addKnob (level, id ("level"), "LEVEL");
     addKnob (bass, id ("bass"), "BASS", false); addKnob (mid, id ("mid"), "MID", false); addKnob (treble, id ("treble"), "TREBLE", false); addKnob (presence, id ("presence"), "PRES", false);
     for (Knob* k : { &bass, &mid, &treble, &presence }) k->s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -143,9 +143,16 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     for (auto* b : { &aBtn, &bBtn, &copyBtn, &presetBtn }) content.addAndMakeVisible (b);
     aBtn.onClick = [this] { proc.selectAB (0); selectBand (sel); syncAB(); }; bBtn.onClick = [this] { proc.selectAB (1); selectBand (sel); syncAB(); };
     copyBtn.onClick = [this] { proc.copyToOther(); }; presetBtn.onClick = [this] { showPresetMenu(); }; syncAB();
-    for (auto* b : { &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
+    for (auto* b : { &chanBtn, &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
     onBtn.setClickingTogglesState (true); msBtn.setClickingTogglesState (true);
     styleBtn.onClick = [this] { showStyleMenu(); };
+    chanBtn.setTooltip ("Channels this band processes: stereo, left only, right only, mid only, side only");
+    chanBtn.onClick = [this]
+    {
+        juce::PopupMenu m; const int cur = (int) param (TitSatProcessor::bandId (sel, "chan")); const char* nm[] = { "Stereo (L+R)", "Left only", "Right only", "Mid only", "Side only" };
+        for (int i = 0; i < 5; ++i) m.addItem (i + 1, nm[i], true, i == cur);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&chanBtn), [this] (int r) { if (r > 0) setParam (TitSatProcessor::bandId (sel, "chan"), (float) (r - 1)); });
+    };
     removeBtn.onClick = [this] { proc.removeBand (sel); selectBand (sel); };
     linBtn.setClickingTogglesState (true); linBtn.setTooltip ("Linear phase band splitting (adds latency)");
     hqBtn.onClick = [this]
@@ -220,6 +227,7 @@ void TitSatEditor::showPresetMenu()
 void TitSatEditor::timerCallback()
 {
     hqBtn.setButtonText ("OS: " + juce::String (juce::StringArray { "Off", "2x", "4x", "8x", "16x" }[(int) param ("hq")]));
+    chanBtn.setButtonText (juce::String ((const char*[]) { "CH: L+R", "CH: L", "CH: R", "CH: M", "CH: S" }[(int) param (TitSatProcessor::bandId (sel, "chan"))]));
     styleBtn.setButtonText (titsat::styleTable()[(int) param (TitSatProcessor::bandId (sel, "style"))].name);
     const int nb = (int) param ("bands"); if (sel >= nb) selectBand (nb - 1);
     repaint();
@@ -238,12 +246,12 @@ void TitSatEditor::resized()
     auto place = [] (Knob& k, juce::Rectangle<int> a) { k.l.setBounds (a.removeFromTop (14)); k.s.setBounds (a); };
     auto s = strip.reduced (8, 4);
     auto top = s.removeFromTop (26);
-    onBtn.setBounds (top.removeFromLeft (44).reduced (2)); styleBtn.setBounds (top.removeFromLeft (200).reduced (2)); removeBtn.setBounds (top.removeFromRight (34).reduced (2));
+    onBtn.setBounds (top.removeFromLeft (44).reduced (2)); styleBtn.setBounds (top.removeFromLeft (200).reduced (2)); chanBtn.setBounds (top.removeFromLeft (90).reduced (2)); removeBtn.setBounds (top.removeFromRight (34).reduced (2));
     const int cw = s.getWidth() / 12;
     place (mix, s.removeFromLeft (cw)); place (fbAmt, s.removeFromLeft (cw)); place (fbFreq, s.removeFromLeft (cw)); place (dyn, s.removeFromLeft (cw));
-    place (drive, s.removeFromLeft (cw * 2));
+    place (drive, s.removeFromLeft (cw * 2)); place (drivePan, s.removeFromLeft (cw));
     for (Knob* k : { &bass, &mid, &treble, &presence }) place (*k, s.removeFromLeft (cw * 2 / 4 + 10));
-    place (level, s.removeFromLeft (cw));
+    place (level, s.removeFromLeft (cw)); place (pan, s.removeFromLeft (cw));
     auto gb = bar.reduced (8, 4); auto row1 = gb.removeFromTop (26);
     linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); msBtn.setBounds (row1.removeFromLeft (60).reduced (2)); agBtn.setBounds (row1.removeFromLeft (100).reduced (2));
     const int gw = gb.getWidth() / 5;

@@ -30,6 +30,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
         p.push_back (std::make_unique<AudioParameterBool> (id ("solo"), nm + "Solo", false));
         p.push_back (std::make_unique<AudioParameterBool> (id ("mute"), nm + "Mute", false));
         p.push_back (std::make_unique<AudioParameterChoice> (id ("style"), nm + "Style", styles, titsat::kDefaultStyle));
+        p.push_back (std::make_unique<AudioParameterChoice> (id ("chan"), nm + "Channels", StringArray { "Stereo", "Left", "Right", "Mid", "Side" }, 0));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("drive"), nm + "Drive", NormalisableRange<float> (0.f, 1.f, 0.001f), 0.5f));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("drivePan"), nm + "Drive pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
         p.push_back (std::make_unique<AudioParameterFloat> (id ("mix"), nm + "Mix", NormalisableRange<float> (0.f, 1.f, 0.001f), 1.f));
@@ -58,9 +59,9 @@ void TitSatProcessor::applyOversampling (int idx)
     core->reset();
     if (idx > 0) { osM[idx - 1]->reset(); for (auto& ob : osB) ob[idx - 1]->reset(); }
     osLatency = idx > 0 ? juce::roundToInt (osM[idx - 1]->getLatencyInSamples()) : 0;
-    linLatency = kLinDelay + osLatency;
+    linLatency = kLinDelay + kLinBlock + osLatency;
     dryDelay.reset(); dryDelay.setDelay ((float) linLatency);
-    for (auto& cv : conv) cv.reset();
+    for (auto& cv : linConv) cv.reset();
     kernelsValid = false;
     setLatencySamples (linNow ? linLatency : osLatency);
 }
@@ -76,7 +77,7 @@ void TitSatProcessor::prepareToPlay (double sr, int b)
         for (auto& ob : osB) { ob[i] = std::make_unique<OS> (2, (size_t) (i + 1), OS::filterHalfBandFIREquiripple, true, false); ob[i]->initProcessing ((size_t) block); }
     }
     juce::dsp::ProcessSpec spec { fs, (juce::uint32) block, 2 };
-    for (int j = 0; j < titsat::kMaxBands; ++j) { conv[(size_t) j].prepare (spec); conv[(size_t) j].reset(); bandBuf[(size_t) j].setSize (2, block, false, true, true); }
+    for (int j = 0; j < titsat::kMaxBands; ++j) { linConv[(size_t) j].reset(); bandBuf[(size_t) j].setSize (2, block, false, true, true); }
     xBuf.setSize (2, block, false, true, true); dryBuf.setSize (2, block, false, true, true); sumBuf.setSize (2, block, false, true, true);
     dryDelay.prepare (spec); agIn = agOut = 0.0; agGain = 1.f; linNow = false;
     applyOversampling ((int) apvts.getRawParameterValue ("hq")->load());
@@ -91,7 +92,7 @@ titsat::Params TitSatProcessor::currentParams (float) const
     for (int b = 0; b < titsat::kMaxBands; ++b)
     {
         auto& q = p.band[(size_t) b]; auto f = [&] (const char* n) { return g (bandId (b, n)); };
-        q.on = f ("on") > 0.5f; q.solo = f ("solo") > 0.5f; q.mute = f ("mute") > 0.5f; q.style = (int) f ("style"); q.drive = f ("drive"); q.drivePan = f ("drivePan");
+        q.on = f ("on") > 0.5f; q.solo = f ("solo") > 0.5f; q.mute = f ("mute") > 0.5f; q.style = (int) f ("style"); q.drive = f ("drive"); q.chan = (int) f ("chan"); q.drivePan = f ("drivePan");
         q.mix = f ("mix"); q.fbAmt = f ("fbAmt"); q.fbFreq = f ("fbFreq"); q.dyn = f ("dyn");
         q.tone = { f ("bass"), f ("mid"), f ("treble"), f ("presence") }; q.levelDb = f ("level"); q.pan = f ("pan");
     }
@@ -100,10 +101,11 @@ titsat::Params TitSatProcessor::currentParams (float) const
 
 
 // zero-phase low-pass with the magnitude of a Linkwitz-Riley split of the given slope (6/12/24/36/48 dB per octave): 1 / (1 + (f/fc)^n)
-static std::vector<float> zeroPhaseLowpass (float fc, int slopeIdx, double fs)
+static void zeroPhaseLowpass (float fc, int slopeIdx, double fs, std::vector<float>& h)
 {
     constexpr int order = 12, N = 1 << order; static const int nExp[5] = { 1, 2, 4, 6, 8 };
-    juce::dsp::FFT fft (order); std::vector<std::complex<float>> spec ((size_t) N), out ((size_t) N);
+    static juce::dsp::FFT fft (order); static std::vector<std::complex<float>> spec, out;
+    if (spec.empty()) { spec.resize ((size_t) N); out.resize ((size_t) N); }
     for (int k = 0; k <= N / 2; ++k)
     {
         const double f = (double) k * fs / (double) N, x = f / (double) juce::jmax (1.f, fc);
@@ -111,7 +113,7 @@ static std::vector<float> zeroPhaseLowpass (float fc, int slopeIdx, double fs)
         spec[(size_t) k] = { m, 0.f }; if (k > 0 && k < N / 2) spec[(size_t) (N - k)] = { m, 0.f };
     }
     fft.perform (spec.data(), out.data(), true);
-    std::vector<float> h ((size_t) TitSatProcessor::kLinTaps); double sum = 0.0;
+    h.resize ((size_t) TitSatProcessor::kLinTaps); double sum = 0.0;
     for (int i = 0; i < TitSatProcessor::kLinTaps; ++i)
     {
         const int d = i - TitSatProcessor::kLinDelay; const float v = out[(size_t) ((d + N) % N)].real();
@@ -119,32 +121,32 @@ static std::vector<float> zeroPhaseLowpass (float fc, int slopeIdx, double fs)
         h[(size_t) i] = v * w; sum += (double) h[(size_t) i];
     }
     if (std::abs (sum) > 1e-9) for (auto& v : h) v = (float) ((double) v / sum);   // unity gain at DC
-    return h;
 }
 
+// band kernels: band j = LP(j) - LP(j-1), the last band = delta - LP(last); the sum of all bands is a pure delay (flat)
 void TitSatProcessor::updateKernels (const titsat::Params& p)
 {
     std::array<float, 11> key {}; key[0] = (float) p.nBands; for (int i = 0; i < 5; ++i) { key[(size_t) (1 + i)] = p.xover[(size_t) i]; key[(size_t) (6 + i)] = (float) p.slope[(size_t) i]; }
     if (kernelsValid && key == kernelKey) return;
-    kernelKey = key; kernelsValid = true;
+    if (kernelsValid && sinceDesign < 1024) return;   // while a crossover is dragged, design at most once per 1024 samples
+    sinceDesign = 0; kernelKey = key; kernelsValid = true;
     const int nb = juce::jlimit (1, titsat::kMaxBands, p.nBands);
-    std::vector<float> prev;
+    std::vector<float>& prev = kTmp; static std::vector<float> lp, ir; bool first = true;
+    lp.assign ((size_t) kLinTaps, 0.f); ir.assign ((size_t) kLinTaps, 0.f);
     for (int j = 0; j < nb; ++j)
     {
-        std::vector<float> lp;
-        if (j < nb - 1) lp = zeroPhaseLowpass (p.xover[(size_t) j], p.slope[(size_t) j], fs);
-        else { lp.assign ((size_t) kLinTaps, 0.f); lp[(size_t) kLinDelay] = 1.f; }   // everything: a pure delay
-        juce::AudioBuffer<float> ir (1, kLinTaps);
-        for (int i = 0; i < kLinTaps; ++i) ir.setSample (0, i, lp[(size_t) i] - (prev.empty() ? 0.f : prev[(size_t) i]));
-        conv[(size_t) j].loadImpulseResponse (std::move (ir), fs, juce::dsp::Convolution::Stereo::no, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
-        prev = lp;
+        if (j < nb - 1) zeroPhaseLowpass (p.xover[(size_t) j], p.slope[(size_t) j], fs, lp);
+        else { std::fill (lp.begin(), lp.end(), 0.f); lp[(size_t) kLinDelay] = 1.f; }
+        for (int i = 0; i < kLinTaps; ++i) ir[(size_t) i] = lp[(size_t) i] - (first ? 0.f : prev[(size_t) i]);
+        linConv[(size_t) j].setKernel (ir.data());
+        prev = lp; first = false;
     }
 }
 
 void TitSatProcessor::processLinear (juce::AudioBuffer<float>& b, int n, int nc, const titsat::Params& p)
 {
     const int nb = juce::jlimit (1, titsat::kMaxBands, p.nBands);
-    updateKernels (p);
+    sinceDesign = juce::jmin (sinceDesign + n, 1 << 20); updateKernels (p);
     for (int c = 0; c < 2; ++c) { const int sc = juce::jmin (c, nc - 1); xBuf.copyFrom (c, 0, b, sc, 0, n); dryBuf.copyFrom (c, 0, b, sc, 0, n); }
     // dry path delayed by the same latency as the wet path
     for (int c = 0; c < 2; ++c) { auto* d = dryBuf.getWritePointer (c); for (int i = 0; i < n; ++i) { dryDelay.pushSample (c, d[i]); d[i] = dryDelay.popSample (c); } }
@@ -154,7 +156,7 @@ void TitSatProcessor::processLinear (juce::AudioBuffer<float>& b, int n, int nc,
     {
         auto& bb = bandBuf[(size_t) j];
         for (int c = 0; c < 2; ++c) bb.copyFrom (c, 0, xBuf, c, 0, n);
-        { juce::dsp::AudioBlock<float> blk (bb.getArrayOfWritePointers(), 2, (size_t) n); juce::dsp::ProcessContextReplacing<float> ctx (blk); conv[(size_t) j].process (ctx); }
+        linConv[(size_t) j].process (bb.getWritePointer (0), bb.getWritePointer (1), n);
         juce::dsp::AudioBlock<float> blk (bb.getArrayOfWritePointers(), 2, (size_t) n);
         if (osNow > 0)
         {
@@ -179,7 +181,7 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
     const auto params = currentParams (0.f);
     core->setParams (params);
     const bool lin = apvts.getRawParameterValue ("linear")->load() > 0.5f && n <= block;
-    if (lin != linNow) { linNow = lin; dryDelay.reset(); for (auto& cv : conv) cv.reset(); kernelsValid = false; setLatencySamples (lin ? linLatency : osLatency); }
+    if (lin != linNow) { linNow = lin; dryDelay.reset(); for (auto& cv : linConv) cv.reset(); kernelsValid = false; setLatencySamples (lin ? linLatency : osLatency); }
     const bool ag = apvts.getRawParameterValue ("autogain")->load() > 0.5f;
     double pin = 0.0; if (ag) { for (int ch = 0; ch < nc; ++ch) { const auto* d = b.getReadPointer (ch); for (int i = 0; i < n; ++i) pin += (double) d[i] * d[i]; } pin /= (double) (n * nc); }
     if (lin) processLinear (b, n, nc, params);
@@ -210,7 +212,7 @@ void TitSatProcessor::processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffe
 // ---- band management (used by the editor): every band keeps its own controls, crossovers stay sorted
 namespace
 {
-const char* kBandCtl[] = { "on", "solo", "mute", "style", "drive", "drivePan", "mix", "fbAmt", "fbFreq", "dyn", "bass", "mid", "treble", "presence", "level", "pan" };
+const char* kBandCtl[] = { "on", "solo", "mute", "style", "chan", "drive", "drivePan", "mix", "fbAmt", "fbFreq", "dyn", "bass", "mid", "treble", "presence", "level", "pan" };
 void setPlain (juce::AudioProcessorValueTreeState& s, const juce::String& id, float v) { if (auto* q = s.getParameter (id)) q->setValueNotifyingHost (q->convertTo0to1 (v)); }
 float getPlain (juce::AudioProcessorValueTreeState& s, const juce::String& id) { return s.getRawParameterValue (id)->load(); }
 }
