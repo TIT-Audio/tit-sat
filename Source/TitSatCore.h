@@ -1,5 +1,5 @@
 #pragma once
-// TIT SAT: multiband saturation engine (up to 6 bands, crossover slopes 6/12/24/48 dB/oct,
+// TIT EXCITER: multiband saturation engine (up to 6 bands, crossover slopes 6/12/24/48 dB/oct,
 // per-band style / drive / feedback / dynamics / tone / level / mix). Header-only, no JUCE dependency,
 // so it can be tested offline. The shapers are a first version: every style is a parametric model that
 // will be fitted against measurements.

@@ -1,4 +1,4 @@
-name: Build TIT SAT (VST3)
+name: Build TIT EXCITER (VST3)
 
 on:
   push:
@@ -52,11 +52,11 @@ jobs:
           -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
 
       - name: Build VST3
-        run: cmake --build build --config Release --target TITSAT_VST3 --parallel
+        run: cmake --build build --config Release --target TITEXCITER_VST3 --parallel
 
       - name: Build AU (solo macOS)
         if: runner.os == 'macOS'
-        run: cmake --build build --config Release --target TITSAT_AU --parallel
+        run: cmake --build build --config Release --target TITEXCITER_AU --parallel
 
       # Validador de plugins (solo informa: un fallo aqui no tumba el build)
       - name: pluginval (Windows)
@@ -92,13 +92,13 @@ jobs:
         shell: pwsh
         run: |
           $v = Get-ChildItem -Path build -Recurse -Directory -Filter "*.vst3" | Select-Object -First 1
-          Compress-Archive -Path $v.FullName -DestinationPath "TITSAT-Windows-VST3.zip"
+          Compress-Archive -Path $v.FullName -DestinationPath "TITEXCITER-Windows-VST3.zip"
 
       - name: Zip VST3 (Linux)
         if: runner.os == 'Linux'
         run: |
           v=$(find build -type d -name "*.vst3" | head -1)
-          (cd "$(dirname "$v")" && zip -r -y "$GITHUB_WORKSPACE/TITSAT-Linux-VST3.zip" "$(basename "$v")")
+          (cd "$(dirname "$v")" && zip -r -y "$GITHUB_WORKSPACE/TITEXCITER-Linux-VST3.zip" "$(basename "$v")")
 
       - name: "Check architectures (the macOS binary must contain arm64 and x86_64)"
         if: runner.os == 'macOS'
@@ -112,14 +112,14 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           v=$(find build -type d -name "*.vst3" | head -1)
-          (cd "$(dirname "$v")" && zip -r -y "$GITHUB_WORKSPACE/TITSAT-macOS-VST3-${{ matrix.id }}.zip" "$(basename "$v")")
+          (cd "$(dirname "$v")" && zip -r -y "$GITHUB_WORKSPACE/TITEXCITER-macOS-VST3-${{ matrix.id }}.zip" "$(basename "$v")")
           a=$(find build -type d -name "*.component" | head -1)
-          (cd "$(dirname "$a")" && zip -r -y "$GITHUB_WORKSPACE/TITSAT-macOS-AU-${{ matrix.id }}.zip" "$(basename "$a")")
+          (cd "$(dirname "$a")" && zip -r -y "$GITHUB_WORKSPACE/TITEXCITER-macOS-AU-${{ matrix.id }}.zip" "$(basename "$a")")
 
       - uses: actions/upload-artifact@v4
         with:
           name: zip-${{ matrix.id }}
-          path: TITSAT-*.zip
+          path: TITEXCITER-*.zip
 
       # Cada sistema sube su zip a la Release en cuanto termina (sin esperar a los demas)
       - name: Subir a la Release (cada sistema, en cuanto termina)
@@ -129,9 +129,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir rel
-          for f in TITSAT-*.zip; do n=$(echo "$f" | sed "s/-${{ matrix.id }}//"); cp "$f" "rel/$n"; done
+          for f in TITEXCITER-*.zip; do n=$(echo "$f" | sed "s/-${{ matrix.id }}//"); cp "$f" "rel/$n"; done
           ls -la rel
-          gh release create "v0.1.0" --title "TIT SAT v0.1.0" --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA" 2>/dev/null || true
+          gh release create "v0.1.0" --title "TIT EXCITER v0.1.0" --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA" 2>/dev/null || true
           sleep 5
           gh release upload "v0.1.0" rel/*.zip --clobber
 
@@ -139,8 +139,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
-          name: TITSAT-Windows
-          path: TITSAT-Windows-VST3.zip
+          name: TITEXCITER-Windows
+          path: TITEXCITER-Windows-VST3.zip
 
   # Junta todo en UN solo artefacto / carpeta: Windows + macOS + código fuente
   package:
@@ -152,32 +152,32 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: zip-*
-          path: TITSAT
+          path: TITEXCITER
           merge-multiple: true
       - name: Quedarse con un solo zip de macOS por formato
         shell: bash
         run: |
-          cd TITSAT
+          cd TITEXCITER
           for k in VST3 AU; do
-            files=(TITSAT-macOS-$k-*.zip)
+            files=(TITEXCITER-macOS-$k-*.zip)
             if [ -e "${files[0]}" ]; then
-              mv "${files[0]}" "TITSAT-macOS-$k.zip"
-              rm -f TITSAT-macOS-$k-*.zip
+              mv "${files[0]}" "TITEXCITER-macOS-$k.zip"
+              rm -f TITEXCITER-macOS-$k-*.zip
             fi
           done
           ls -la
       - name: Source zip
-        run: git archive --format=zip --prefix=TITSAT/ -o TITSAT/TITSAT-source.zip HEAD
+        run: git archive --format=zip --prefix=TITEXCITER/ -o TITEXCITER/TITEXCITER-source.zip HEAD
       - uses: actions/upload-artifact@v4
         with:
-          name: TITSAT-all
-          path: TITSAT/
+          name: TITEXCITER-all
+          path: TITEXCITER/
       - name: Publish release (cada subida a main actualiza la Release; tambien con un tag v*)
         if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          name: TIT SAT v0.1.0
+          name: TIT EXCITER v0.1.0
           tag_name: v0.1.0
           body_path: RELEASE_NOTES.md
-          files: TITSAT/*.zip
+          files: TITEXCITER/*.zip
 

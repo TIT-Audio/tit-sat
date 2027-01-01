@@ -54,7 +54,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
 
 TitSatProcessor::TitSatProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "TITSAT", layout()) {}
+      apvts (*this, nullptr, "TITEXCITER", layout()) {}
 
 // oversampling idx: 0 = off, 1..4 = 2x..16x. Nothing is allocated here: prepareToPlay made every object already.
 void TitSatProcessor::applyOversampling (int idx, bool fromAudio)
@@ -271,7 +271,7 @@ void TitSatProcessor::removeBand (int b)
 
 // ---- presets ----
 juce::File TitSatProcessor::settingsFile()
-{ return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("TIT Audio").getChildFile ("TITSAT.settings"); }
+{ return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("TIT Audio").getChildFile ("TITEXCITER.settings"); }
 juce::String TitSatProcessor::settingStr (const juce::String& key, const juce::String& def)
 {
     auto f = settingsFile(); if (! f.existsAsFile()) return def;
@@ -290,7 +290,7 @@ void TitSatProcessor::setSettingStr (const juce::String& key, const juce::String
 }
 
 juce::File TitSatProcessor::presetDir()
-{ auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("TIT Audio").getChildFile ("TITSAT presets"); d.createDirectory(); return d; }
+{ auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("TIT Audio").getChildFile ("TITEXCITER presets"); d.createDirectory(); return d; }
 juce::StringArray TitSatProcessor::listPresets()
 { juce::StringArray r; for (auto& f : presetDir().findChildFiles (juce::File::findFiles, false, "*.xml")) r.add (f.getFileNameWithoutExtension()); r.sort (true); return r; }
 bool TitSatProcessor::savePreset (const juce::String& name)

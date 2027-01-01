@@ -1,6 +1,6 @@
-## TIT SAT v0.1.0
+## TIT EXCITER v0.1.0
 
-Work in progress / En desarrollo.
+First release / Primera versión.
 
-- Multiband engine (up to 6 bands, slopes 6–48 dB/oct), 28 style slots, feedback, dynamics, tone, level, mix, Mid/Side, High Quality. / Motor multibanda, 28 estilos, feedback, dinámica, tono, nivel, mix, Mid/Side y alta calidad.
-- The saturation models are a first version and will change as they are measured. / Los modelos de saturación son una primera versión y cambiarán al medirlos.
+- Up to 6 bands, slopes 6–48 dB/oct, linear phase, 23 styles, per-band L / R / M / S settings, oversampling up to 16x, auto gain, analyzer, presets. / Hasta 6 bandas, fase lineal, 23 estilos, ajustes L / R / M / S por banda, sobremuestreo hasta 16x, auto gain, analizador y presets.
+- The saturation models are measured approximations and may change. / Las saturaciones son aproximaciones medidas y pueden cambiar.
