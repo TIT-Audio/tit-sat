@@ -82,7 +82,7 @@ private:
     TitSatProcessor& proc; TitSatLook laf;
     int sel = 0;
     juce::TextButton styleBtn, onBtn { "ON" }, removeBtn { "X" }, hqBtn, msBtn { "M/S" }, linBtn { "LINEAR PHASE" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onA, msA;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onA, msA, linA;
     Knob drive, mix, fbAmt, fbFreq, dyn, level, inGain, outGain, inPan, outPan, gmix;
     Knob bass, mid, treble, presence;
 };

@@ -34,6 +34,7 @@ public:
     void selectAB (int i); void copyToOther(); int currentAB() const { return abIndex; }
     bool addBandAt (float freq); void removeBand (int b); void copyBand (int from, int to);
     static juce::String bandId (int band, const char* name) { return "b" + juce::String (band + 1) + "_" + name; }
+    static constexpr int kLinTaps = 2049, kLinDelay = 1024;
 private:
     titsat::Params currentParams (float fsCore) const;
     void setupOversampling (int hq);
@@ -41,4 +42,14 @@ private:
     double fs = 48000.0; int block = 512, hqNow = -1;
     titsat::Core core;
     std::unique_ptr<juce::dsp::Oversampling<float>> os;
+    // linear-phase mode: FIR band splitting at the base rate, every band oversampled on its own
+    void setupLinear();
+    void updateKernels (const titsat::Params& p);
+    void processLinear (juce::AudioBuffer<float>& b, int n, int nc, const titsat::Params& p);
+    std::array<juce::dsp::Convolution, titsat::kMaxBands> conv;
+    std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, titsat::kMaxBands> osB;
+    std::array<juce::AudioBuffer<float>, titsat::kMaxBands> bandBuf;
+    juce::AudioBuffer<float> xBuf, dryBuf, sumBuf;
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 1 << 16 };
+    std::array<float, 11> kernelKey {}; bool linNow = false; int linLatency = 0; bool kernelsValid = false;
 };

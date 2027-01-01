@@ -139,7 +139,7 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     onBtn.setClickingTogglesState (true); msBtn.setClickingTogglesState (true);
     styleBtn.onClick = [this] { showStyleMenu(); };
     removeBtn.onClick = [this] { proc.removeBand (sel); selectBand (sel); };
-    linBtn.setEnabled (false); linBtn.setTooltip ("Linear phase: not available yet");
+    linBtn.setClickingTogglesState (true); linBtn.setTooltip ("Linear phase band splitting (adds latency)");
     hqBtn.onClick = [this]
     {
         juce::PopupMenu m; const int cur = (int) param ("hq"); const char* nm[] = { "Off", "Good (8x)", "Superb (32x)" };
@@ -147,6 +147,7 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&hqBtn), [this] (int r) { if (r > 0) setParam ("hq", (float) (r - 1)); });
     };
     msA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "ms", msBtn);
+    linA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "linear", linBtn);
     addKnob (inGain, "inGain", "INPUT"); addKnob (inPan, "inPan", "IN PAN"); addKnob (outGain, "outGain", "OUTPUT"); addKnob (outPan, "outPan", "OUT PAN"); addKnob (gmix, "mix", "MIX");
     selectBand (0); startTimerHz (20);
     setResizeLimits (720, 450, 1920, 1200); setResizable (true, true); if (auto* c = getConstrainer()) c->setFixedAspectRatio (960.0 / 600.0);

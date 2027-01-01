@@ -211,6 +211,44 @@ struct Core
         return x * (1.f - b.mix) + y * b.mix;
     }
 
+    // ---- linear-phase path: the processor splits the bands with FIR filters and calls these three stages
+    void inStage (float* l, float* r, int n) const
+    {
+        const float ig = std::pow (10.f, P.inGainDb / 20.f);
+        const float igl = P.inPan > 0.f ? 1.f - P.inPan : 1.f, igr = P.inPan < 0.f ? 1.f + P.inPan : 1.f;
+        for (int i = 0; i < n; ++i)
+        {
+            float a = l[i] * ig * igl, b = r[i] * ig * igr;
+            if (P.ms) { const float m = 0.5f * (a + b), sd = 0.5f * (a - b); a = m; b = sd; }
+            l[i] = a; r[i] = b;
+        }
+    }
+    void bandStage (int j, float* l, float* r, int n)
+    {
+        const int nb = std::max (1, std::min (P.nBands, kMaxBands));
+        bool anySolo = false; for (int k = 0; k < nb; ++k) anySolo = anySolo || P.band[(size_t) k].solo;
+        const auto& bp = P.band[(size_t) j]; const bool gated = bp.mute || (anySolo && ! bp.solo);
+        const float lv = std::pow (10.f, bp.levelDb / 20.f);
+        const float pgl = bp.pan > 0.f ? 1.f - bp.pan : 1.f, pgr = bp.pan < 0.f ? 1.f + bp.pan : 1.f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float a = band (ch[0].sh[(size_t) j], bp, l[i], 0), b = band (ch[1].sh[(size_t) j], bp, r[i], 1);
+            l[i] = gated ? 0.f : a * lv * pgl; r[i] = gated ? 0.f : b * lv * pgr;
+        }
+    }
+    void outStage (float* l, float* r, const float* dryL, const float* dryR, int n) const
+    {
+        const float og = std::pow (10.f, P.outGainDb / 20.f);
+        const float ogl = P.outPan > 0.f ? 1.f - P.outPan : 1.f, ogr = P.outPan < 0.f ? 1.f + P.outPan : 1.f;
+        for (int i = 0; i < n; ++i)
+        {
+            float a = l[i], b = r[i];
+            if (P.ms) { const float L = a + b, R = a - b; a = L; b = R; }
+            a *= og * ogl; b *= og * ogr;
+            l[i] = dryL[i] * (1.f - P.mix) + a * P.mix; r[i] = dryR[i] * (1.f - P.mix) + b * P.mix;
+        }
+    }
+
     // stereo block in place
     void process (float* l, float* r, int n)
     {
