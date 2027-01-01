@@ -141,7 +141,7 @@ void TitSatEditor::addKnob (Knob& k, const juce::String& id, const char* text, b
 void TitSatEditor::showStyleMenu()
 {
     juce::PopupMenu m; const int cur = (int) param (TitSatProcessor::setId (sel, curSet, "style"));
-    const char* groups[] = { "Tube", "Tape", "Amp", "Saturation", "Transformer", "FX" };
+    const char* groups[] = { "Valve", "Reel", "Stage", "Warmth", "Iron", "FX" };
     for (auto* gname : groups)
     {
         juce::PopupMenu sub;
