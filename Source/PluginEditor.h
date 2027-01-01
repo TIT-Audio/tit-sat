@@ -87,8 +87,8 @@ private:
     juce::TextButton tabA { "L" }, tabB { "R" }, gmodeBtn { "IO: ST" };
     int setFor (int tab) const;   // the set index of tab 0/1 for the band's current mode
     void bindGlobal();
-    juce::TextButton chanBtn, styleBtn, onBtn { "ON" }, removeBtn { "X" }, hqBtn, msBtn { "M/S" }, linBtn { "LINEAR PHASE" }, agBtn { "AUTO GAIN" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onA, msA, linA, agA;
+    juce::TextButton chanBtn, styleBtn, onBtn { "ON" }, removeBtn { "X" }, hqBtn, linBtn { "LINEAR PHASE" }, agBtn { "AUTO GAIN" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onA, linA, agA;
     Knob drivePan, pan, drive, mix, fbAmt, fbFreq, dyn, level, inGain, outGain, inPan, outPan, gmix;
     Knob bass, mid, treble, presence;
 };

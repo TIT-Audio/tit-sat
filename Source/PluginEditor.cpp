@@ -173,8 +173,8 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     copyBtn.onClick = [this] { proc.copyToOther(); }; presetBtn.onClick = [this] { showPresetMenu(); }; optBtn.onClick = [this] { showOptions(); };
     if (proc.isDefaultState()) { presetName = "Default"; presetBtn.setButtonText ("Default"); }
     fftMode = TitSatProcessor::settingInt ("analyzerFft", 1) != 0; analyzerMode = juce::jlimit (0, 3, TitSatProcessor::settingInt ("analyzerView", 3)); syncAB();
-    for (auto* b : { &chanBtn, &tabA, &tabB, &gmodeBtn, &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
-    onBtn.setClickingTogglesState (true); msBtn.setClickingTogglesState (true);
+    for (auto* b : { &chanBtn, &tabA, &tabB, &gmodeBtn, &styleBtn, &onBtn, &removeBtn, &hqBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
+    onBtn.setClickingTogglesState (true);
     styleBtn.onClick = [this] { showStyleMenu(); };
     chanBtn.setTooltip ("Band channel mode: stereo (same settings on both), L / R (own settings for left and right) or M / S (own settings for mid and side)");
     chanBtn.onClick = [this]
@@ -200,7 +200,6 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
         for (int i = 0; i < 5; ++i) m.addItem (i + 1, nm[i], true, i == cur);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&hqBtn), [this] (int r) { if (r > 0) setParam ("hq", (float) (r - 1)); });
     };
-    msA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "ms", msBtn);
     agBtn.setClickingTogglesState (true); agBtn.setTooltip ("Auto gain: the output keeps the same loudness as the input");
     agA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "autogain", agBtn);
     linA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "linear", linBtn);
@@ -346,7 +345,7 @@ void TitSatEditor::resized()
     for (Knob* k : { &bass, &mid, &treble, &presence }) place (*k, s.removeFromLeft (cw * 2 / 4 + 10));
     place (level, s.removeFromLeft (cw)); place (pan, s.removeFromLeft (cw));
     auto gb = bar.reduced (8, 4); auto row1 = gb.removeFromTop (26);
-    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); msBtn.setBounds (row1.removeFromLeft (60).reduced (2)); agBtn.setBounds (row1.removeFromLeft (100).reduced (2)); gmodeBtn.setBounds (row1.removeFromLeft (90).reduced (2));
+    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); agBtn.setBounds (row1.removeFromLeft (100).reduced (2)); gmodeBtn.setBounds (row1.removeFromLeft (90).reduced (2));
     const int gw = gb.getWidth() / 5;
     place (inGain, gb.removeFromLeft (gw)); place (inPan, gb.removeFromLeft (gw)); place (gmix, gb.removeFromLeft (gw)); place (outPan, gb.removeFromLeft (gw)); place (outGain, gb.removeFromLeft (gw));
 }

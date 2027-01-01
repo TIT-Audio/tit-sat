@@ -14,7 +14,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "slope" + String (i + 1), 1 }, "Crossover " + String (i + 1) + " slope", StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct", "36 dB/oct", "48 dB/oct" }, 2));
     }
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "hq", 1 }, "Oversampling", StringArray { "Off", "2x", "4x", "8x", "16x" }, 2));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "ms", 1 }, "Mid/Side", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "linear", 1 }, "Linear phase", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "autogain", 1 }, "Auto gain", false));
     auto dbp = [] (const char* id, const char* nm, float lo, float hi, float def) { return std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, nm, NormalisableRange<float> (lo, hi, 0.01f), def, AudioParameterFloatAttributes().withLabel ("dB")); };
@@ -94,7 +93,7 @@ titsat::Params TitSatProcessor::currentParams (float) const
     auto g = [this] (const juce::String& id) { return apvts.getRawParameterValue (id)->load(); };
     titsat::Params p; p.nBands = (int) g ("bands");
     for (int i = 0; i < 5; ++i) { p.xover[(size_t) i] = g ("xover" + juce::String (i + 1)); p.slope[(size_t) i] = (int) g ("slope" + juce::String (i + 1)); }
-    p.ms = g ("ms") > 0.5f; p.inGainDb = g ("inGain"); p.outGainDb = g ("outGain"); p.inPan = g ("inPan"); p.outPan = g ("outPan"); p.mix = g ("mix");
+    p.inGainDb = g ("inGain"); p.outGainDb = g ("outGain"); p.inPan = g ("inPan"); p.outPan = g ("outPan"); p.mix = g ("mix");
     p.gmode = (int) g ("gmode"); p.inGain2Db = g ("inGain2"); p.outGain2Db = g ("outGain2");
     for (int b = 0; b < titsat::kMaxBands; ++b)
     {
