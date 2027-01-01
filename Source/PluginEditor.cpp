@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
 
 // ------------------------------------------------------------------ display
 int TitSatEditor::Display::bandAt (float x) const
@@ -21,7 +22,7 @@ juce::Rectangle<float> TitSatEditor::Display::muteBtn (int x) const { return { (
 void TitSatEditor::Display::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat();
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff24121c), 0.f, 0.f, juce::Colour (0xff120a10), 0.f, r.getHeight(), false)); g.fillRect (r);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0x9924121c), 0.f, 0.f, juce::Colour (0xaa120a10), 0.f, r.getHeight(), false)); g.fillRect (r);
     const int nb = (int) ed.param ("bands");
     // decade grid
     g.setColour (juce::Colour (0x14ffffff)); g.setFont (10.f);
@@ -96,8 +97,8 @@ void TitSatEditor::addKnob (Knob& k, const juce::String& id, const char* text, b
     k.a.reset();
     k.s.setSliderStyle (rotary ? juce::Slider::RotaryVerticalDrag : juce::Slider::LinearVertical);
     k.s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 14); k.s.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white); k.s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    addAndMakeVisible (k.s);
-    k.l.setText (text, juce::dontSendNotification); k.l.setJustificationType (juce::Justification::centred); k.l.setColour (juce::Label::textColourId, juce::Colour (0xffc8c8d4)); k.l.setFont (juce::FontOptions (11.f)); addAndMakeVisible (k.l);
+    content.addAndMakeVisible (k.s);
+    k.l.setText (text, juce::dontSendNotification); k.l.setJustificationType (juce::Justification::centred); k.l.setColour (juce::Label::textColourId, juce::Colour (0xffc8c8d4)); k.l.setFont (juce::FontOptions (11.f)); content.addAndMakeVisible (k.l);
     k.a = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, k.s);
 }
 
@@ -128,8 +129,13 @@ void TitSatEditor::selectBand (int b)
 
 TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p), proc (p)
 {
-    setLookAndFeel (&laf); addAndMakeVisible (display);
-    for (auto* b : { &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn }) addAndMakeVisible (b);
+    setLookAndFeel (&laf); addAndMakeVisible (content); content.onPaint = [this] (juce::Graphics& g) { paintContent (g); };
+    bg = juce::ImageCache::getFromMemory (BinaryData::bg_v1_jpg, BinaryData::bg_v1_jpgSize);
+    content.addAndMakeVisible (display);
+    for (auto* b : { &aBtn, &bBtn, &copyBtn, &presetBtn }) content.addAndMakeVisible (b);
+    aBtn.onClick = [this] { proc.selectAB (0); selectBand (sel); syncAB(); }; bBtn.onClick = [this] { proc.selectAB (1); selectBand (sel); syncAB(); };
+    copyBtn.onClick = [this] { proc.copyToOther(); }; presetBtn.onClick = [this] { showPresetMenu(); }; syncAB();
+    for (auto* b : { &styleBtn, &onBtn, &removeBtn, &hqBtn, &msBtn, &linBtn }) content.addAndMakeVisible (b);
     onBtn.setClickingTogglesState (true); msBtn.setClickingTogglesState (true);
     styleBtn.onClick = [this] { showStyleMenu(); };
     removeBtn.onClick = [this] { proc.removeBand (sel); selectBand (sel); };
@@ -143,14 +149,61 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     msA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "ms", msBtn);
     addKnob (inGain, "inGain", "INPUT"); addKnob (inPan, "inPan", "IN PAN"); addKnob (outGain, "outGain", "OUTPUT"); addKnob (outPan, "outPan", "OUT PAN"); addKnob (gmix, "mix", "MIX");
     selectBand (0); startTimerHz (20);
-    setResizable (true, true); setResizeLimits (760, 480, 1800, 1000); setSize (960, 600);
+    setResizeLimits (720, 450, 1920, 1200); setResizable (true, true); if (auto* c = getConstrainer()) c->setFixedAspectRatio (960.0 / 600.0);
+    setSize (960, 600);
 }
 
 void TitSatEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff15151c)); g.setColour (juce::Colours::white); g.setFont (juce::FontOptions (18.f)); g.drawText ("TIT SAT", 14, 6, 200, 24, juce::Justification::left);
-    const auto n = juce::String ("Band ") + juce::String (sel + 1);
-    g.setColour (juce::Colour (0xffc8c8d4)); g.setFont (juce::FontOptions (12.f)); g.drawText (n, getWidth() - 140, 10, 126, 16, juce::Justification::right);
+    g.fillAll (juce::Colours::black);
+    if (bg.isValid())
+    {   // the picture covers the whole window without being stretched (the excess is cropped, centred); scaled once per size
+        const int W = getWidth(), H = getHeight();
+        if (bgScaled.getWidth() != W || bgScaled.getHeight() != H)
+        {
+            const int iw = bg.getWidth(), ih = bg.getHeight();
+            const double sc = juce::jmax ((double) W / iw, (double) H / ih); const int sw = juce::jmin (iw, (int) std::ceil (W / sc)), sh = juce::jmin (ih, (int) std::ceil (H / sc));
+            bgScaled = juce::Image (juce::Image::RGB, W, H, false);
+            juce::Graphics gg (bgScaled); gg.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+            gg.drawImage (bg, 0, 0, W, H, (iw - sw) / 2, (ih - sh) / 2, sw, sh);
+        }
+        g.drawImageAt (bgScaled, 0, 0);
+    }
+}
+
+void TitSatEditor::paintContent (juce::Graphics& g)
+{
+    g.setColour (juce::Colours::white); g.setFont (juce::FontOptions (24.f, juce::Font::bold)); g.drawText ("TIT SAT", 22, 8, 200, 30, juce::Justification::centredLeft);
+    g.setColour (juce::Colours::white.withAlpha (0.7f)); g.setFont (juce::FontOptions (13.f)); g.drawText ("Saturation", 134, 12, 200, 30, juce::Justification::centredLeft);
+    g.setColour (juce::Colour (0x66ffffff)); g.setFont (juce::FontOptions (12.f)); g.drawText ("Band " + juce::String (sel + 1), 400, 14, 120, 22, juce::Justification::centredLeft);
+    for (auto r : { strip, bar }) { g.setColour (juce::Colour (0x44000000)); g.fillRoundedRectangle (r.toFloat(), 10.f); g.setColour (juce::Colour (0x55ffffff)); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 10.f, 1.f); }
+}
+
+void TitSatEditor::syncAB() { aBtn.setToggleState (proc.currentAB() == 0, juce::dontSendNotification); bBtn.setToggleState (proc.currentAB() == 1, juce::dontSendNotification); }
+
+void TitSatEditor::showPresetMenu()
+{
+    juce::PopupMenu m; const juce::StringArray names = TitSatProcessor::listPresets();
+    m.addItem (1, "Save as...");
+    m.addSeparator();
+    for (int i = 0; i < names.size(); ++i) m.addItem (100 + i, names[i], true, names[i] == presetName);
+    juce::PopupMenu del; for (int i = 0; i < names.size(); ++i) del.addItem (300 + i, names[i]);
+    m.addSeparator(); m.addSubMenu ("Delete", del, names.size() > 0);
+    juce::Component::SafePointer<TitSatEditor> sf (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetBtn), [sf, names] (int r)
+    {
+        if (sf == nullptr || r == 0) return;
+        auto refresh = [sf] { sf->presetBtn.setButtonText (sf->presetName.isNotEmpty() ? sf->presetName : "PRESET"); sf->selectBand (sf->sel); };
+        if (r == 1)
+        {
+            auto* w = new juce::AlertWindow ("Save preset", "Name:", juce::MessageBoxIconType::NoIcon);
+            w->addTextEditor ("n", sf->presetName); w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey)); w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([sf, w] (int res)
+            { if (res == 1 && sf != nullptr) { auto n = w->getTextEditorContents ("n").trim(); if (sf->proc.savePreset (n)) { sf->presetName = n; sf->presetBtn.setButtonText (n); } } }), true);
+        }
+        else if (r >= 100 && r < 300) { if (sf->proc.loadPreset (names[r - 100])) { sf->presetName = names[r - 100]; refresh(); } }
+        else if (r >= 300) { TitSatProcessor::deletePreset (names[r - 300]); if (sf->presetName == names[r - 300]) { sf->presetName = {}; refresh(); } }
+    });
 }
 
 void TitSatEditor::timerCallback()
@@ -163,23 +216,25 @@ void TitSatEditor::timerCallback()
 
 void TitSatEditor::resized()
 {
-    auto r = getLocalBounds().reduced (10); r.removeFromTop (28);
-    auto bottom = r.removeFromBottom (110 + 0);      // global bar
-    auto strip = r.removeFromBottom (150);           // selected band controls
-    display.setBounds (r.withTrimmedBottom (6));
+    const double sc = juce::jmin (getWidth() / 960.0, getHeight() / 600.0);
+    content.setBounds (0, 0, 960, 600); content.setTransform (juce::AffineTransform::scale ((float) sc));
+    auto r = juce::Rectangle<int> (0, 0, 960, 600).reduced (12);
+    auto topBar = r.removeFromTop (34);
+    presetBtn.setBounds (topBar.removeFromRight (170).reduced (2)); topBar.removeFromRight (10);
+    copyBtn.setBounds (topBar.removeFromRight (56).reduced (2)); bBtn.setBounds (topBar.removeFromRight (34).reduced (2)); aBtn.setBounds (topBar.removeFromRight (34).reduced (2));
+    bar = r.removeFromBottom (112); strip = r.removeFromBottom (150);
+    display.setBounds (r.withTrimmedBottom (8));
     auto place = [] (Knob& k, juce::Rectangle<int> a) { k.l.setBounds (a.removeFromTop (14)); k.s.setBounds (a); };
-    // band strip
-    auto top = strip.removeFromTop (26);
+    auto s = strip.reduced (8, 4);
+    auto top = s.removeFromTop (26);
     onBtn.setBounds (top.removeFromLeft (44).reduced (2)); styleBtn.setBounds (top.removeFromLeft (200).reduced (2)); removeBtn.setBounds (top.removeFromRight (34).reduced (2));
-    const int w = strip.getWidth(); const int cw = w / 12;
-    auto row = strip;
-    place (mix, row.removeFromLeft (cw)); place (fbAmt, row.removeFromLeft (cw)); place (fbFreq, row.removeFromLeft (cw)); place (dyn, row.removeFromLeft (cw));
-    place (drive, row.removeFromLeft (cw * 2));
-    for (Knob* k : { &bass, &mid, &treble, &presence }) place (*k, row.removeFromLeft (cw * 2 / 4 + 10));
-    place (level, row.removeFromLeft (cw));
-    // global bar
-    auto gb = bottom.removeFromTop (28);
-    linBtn.setBounds (gb.removeFromLeft (130).reduced (2)); hqBtn.setBounds (gb.removeFromLeft (120).reduced (2)); msBtn.setBounds (gb.removeFromLeft (60).reduced (2));
-    const int gw = bottom.getWidth() / 5;
-    place (inGain, bottom.removeFromLeft (gw)); place (inPan, bottom.removeFromLeft (gw)); place (gmix, bottom.removeFromLeft (gw)); place (outPan, bottom.removeFromLeft (gw)); place (outGain, bottom.removeFromLeft (gw));
+    const int cw = s.getWidth() / 12;
+    place (mix, s.removeFromLeft (cw)); place (fbAmt, s.removeFromLeft (cw)); place (fbFreq, s.removeFromLeft (cw)); place (dyn, s.removeFromLeft (cw));
+    place (drive, s.removeFromLeft (cw * 2));
+    for (Knob* k : { &bass, &mid, &treble, &presence }) place (*k, s.removeFromLeft (cw * 2 / 4 + 10));
+    place (level, s.removeFromLeft (cw));
+    auto gb = bar.reduced (8, 4); auto row1 = gb.removeFromTop (26);
+    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); msBtn.setBounds (row1.removeFromLeft (60).reduced (2));
+    const int gw = gb.getWidth() / 5;
+    place (inGain, gb.removeFromLeft (gw)); place (inPan, gb.removeFromLeft (gw)); place (gmix, gb.removeFromLeft (gw)); place (outPan, gb.removeFromLeft (gw)); place (outGain, gb.removeFromLeft (gw));
 }

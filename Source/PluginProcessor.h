@@ -28,11 +28,16 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
+    // presets (xml files in the user data folder) and A/B comparison
+    static juce::File presetDir(); static juce::StringArray listPresets();
+    bool savePreset (const juce::String& name); bool loadPreset (const juce::String& name); static bool deletePreset (const juce::String& name);
+    void selectAB (int i); void copyToOther(); int currentAB() const { return abIndex; }
     bool addBandAt (float freq); void removeBand (int b); void copyBand (int from, int to);
     static juce::String bandId (int band, const char* name) { return "b" + juce::String (band + 1) + "_" + name; }
 private:
     titsat::Params currentParams (float fsCore) const;
     void setupOversampling (int hq);
+    int abIndex = 0; juce::ValueTree abSlot[2]; bool abInit = false;
     double fs = 48000.0; int block = 512, hqNow = -1;
     titsat::Core core;
     std::unique_ptr<juce::dsp::Oversampling<float>> os;

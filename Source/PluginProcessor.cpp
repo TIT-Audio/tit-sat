@@ -126,6 +126,38 @@ void TitSatProcessor::removeBand (int b)
     setPlain (apvts, "bands", (float) (nb - 1));
 }
 
+// ---- presets ----
+juce::File TitSatProcessor::presetDir()
+{ auto d = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("TIT Audio").getChildFile ("TITSAT presets"); d.createDirectory(); return d; }
+juce::StringArray TitSatProcessor::listPresets()
+{ juce::StringArray r; for (auto& f : presetDir().findChildFiles (juce::File::findFiles, false, "*.xml")) r.add (f.getFileNameWithoutExtension()); r.sort (true); return r; }
+bool TitSatProcessor::savePreset (const juce::String& name)
+{
+    const auto nm = juce::File::createLegalFileName (name.trim()); if (nm.isEmpty()) return false;
+    auto x = apvts.copyState().createXml(); if (x == nullptr) return false;
+    return presetDir().getChildFile (nm + ".xml").replaceWithText (x->toString());
+}
+bool TitSatProcessor::loadPreset (const juce::String& name)
+{
+    auto f = presetDir().getChildFile (juce::File::createLegalFileName (name) + ".xml"); if (! f.existsAsFile()) return false;
+    if (auto x = juce::XmlDocument::parse (f)) { if (! x->hasTagName (apvts.state.getType())) return false; apvts.replaceState (juce::ValueTree::fromXml (*x)); return true; }
+    return false;
+}
+bool TitSatProcessor::deletePreset (const juce::String& name) { return presetDir().getChildFile (juce::File::createLegalFileName (name) + ".xml").deleteFile(); }
+
+// ---- A/B: two full states; the one not in use is kept aside
+void TitSatProcessor::selectAB (int i)
+{
+    if (! abInit) { abSlot[0] = abSlot[1] = apvts.copyState(); abInit = true; }
+    if (i == abIndex) return;
+    abSlot[abIndex] = apvts.copyState(); abIndex = i; apvts.replaceState (abSlot[abIndex].createCopy());
+}
+void TitSatProcessor::copyToOther()
+{
+    if (! abInit) { abSlot[0] = abSlot[1] = apvts.copyState(); abInit = true; }
+    abSlot[1 - abIndex] = apvts.copyState();
+}
+
 juce::AudioProcessorEditor* TitSatProcessor::createEditor() { return new TitSatEditor (*this); }
 void TitSatProcessor::getStateInformation (juce::MemoryBlock& d) { if (auto x = apvts.copyState().createXml()) copyXmlToBinary (*x, d); }
 void TitSatProcessor::setStateInformation (const void* d, int s) { if (auto x = getXmlFromBinary (d, s)) apvts.replaceState (juce::ValueTree::fromXml (*x)); }

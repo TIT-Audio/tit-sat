@@ -43,6 +43,10 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 private:
+    struct Content : juce::Component { std::function<void (juce::Graphics&)> onPaint; void paint (juce::Graphics& g) override { if (onPaint) onPaint (g); } } content;
+    juce::Image bg, bgScaled; juce::Rectangle<int> strip, bar; void paintContent (juce::Graphics&);
+    juce::TextButton aBtn { "A" }, bBtn { "B" }, copyBtn { "COPY" }, presetBtn { "PRESET" }; juce::String presetName;
+    void showPresetMenu(); void syncAB();
     void timerCallback() override;
 
     // spectrum display: bands, crossovers (drag to move, click the icon for the slope), level handles, solo / mute
