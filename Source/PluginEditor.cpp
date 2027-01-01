@@ -173,7 +173,7 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
     copyBtn.onClick = [this] { proc.copyToOther(); }; presetBtn.onClick = [this] { showPresetMenu(); }; optBtn.onClick = [this] { showOptions(); };
     if (proc.isDefaultState()) { presetName = "Default"; presetBtn.setButtonText ("Default"); }
     fftMode = TitSatProcessor::settingInt ("analyzerFft", 1) != 0; analyzerMode = juce::jlimit (0, 3, TitSatProcessor::settingInt ("analyzerView", 3)); syncAB();
-    for (auto* b : { &chanBtn, &tabA, &tabB, &gmodeBtn, &styleBtn, &onBtn, &removeBtn, &hqBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
+    for (auto* b : { &chanBtn, &tabA, &tabB, &gmodeBtn, &msBtn, &styleBtn, &onBtn, &removeBtn, &hqBtn, &linBtn, &agBtn }) content.addAndMakeVisible (b);
     onBtn.setClickingTogglesState (true);
     styleBtn.onClick = [this] { showStyleMenu(); };
     chanBtn.setTooltip ("Band channel mode: stereo (same settings on both), L / R (own settings for left and right) or M / S (own settings for mid and side)");
@@ -191,6 +191,15 @@ TitSatEditor::TitSatEditor (TitSatProcessor& p) : juce::AudioProcessorEditor (&p
         juce::PopupMenu m; const int cur = (int) param ("gmode"); const char* nm[] = { "Stereo (gain + pan)", "L / R gains", "M / S gains" };
         for (int i = 0; i < 3; ++i) m.addItem (i + 1, nm[i], true, i == cur);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&gmodeBtn), [this] (int r) { if (r > 0) { setParam ("gmode", (float) (r - 1)); bindGlobal(); } });
+    };
+    msBtn.setClickingTogglesState (false);
+    msBtn.setTooltip ("Channel mode for the whole plugin: switches every band and the input / output gains to mid / side (or back to stereo)");
+    msBtn.onClick = [this]
+    {
+        const bool on = msBtn.getToggleState(); const int nb = (int) param ("bands");
+        for (int b = 0; b < 6; ++b) setParam (TitSatProcessor::bandId (b, "mode"), on ? 0.f : 2.f);
+        setParam ("gmode", on ? 0.f : 2.f); (void) nb;
+        curSet = setFor (0); selectBand (sel); bindGlobal();
     };
     removeBtn.onClick = [this] { proc.removeBand (sel); selectBand (sel); };
     linBtn.setClickingTogglesState (true); linBtn.setTooltip ("Linear phase band splitting (adds latency)");
@@ -319,6 +328,8 @@ void TitSatEditor::timerCallback()
         drivePan.s.setVisible (mode == 0); drivePan.l.setVisible (mode == 0);
         static const char* gTxt[] = { "IO: ST", "IO: L/R", "IO: M/S" }; gmodeBtn.setButtonText (gTxt[juce::jlimit (0, 2, (int) param ("gmode"))]);
         if ((int) param ("gmode") != curGmode) bindGlobal();
+        { bool all = (int) param ("gmode") == 2; for (int b = 0; b < (int) param ("bands"); ++b) all = all && (int) param (TitSatProcessor::bandId (b, "mode")) == 2;
+          msBtn.setToggleState (all, juce::dontSendNotification); }
     }
     styleBtn.setButtonText (titsat::styleTable()[(int) param (TitSatProcessor::setId (sel, curSet, "style"))].name);
     const int nb = (int) param ("bands"); if (sel >= nb) selectBand (nb - 1);
@@ -345,7 +356,7 @@ void TitSatEditor::resized()
     for (Knob* k : { &bass, &mid, &treble, &presence }) place (*k, s.removeFromLeft (cw * 2 / 4 + 10));
     place (level, s.removeFromLeft (cw)); place (pan, s.removeFromLeft (cw));
     auto gb = bar.reduced (8, 4); auto row1 = gb.removeFromTop (26);
-    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); agBtn.setBounds (row1.removeFromLeft (100).reduced (2)); gmodeBtn.setBounds (row1.removeFromLeft (90).reduced (2));
+    linBtn.setBounds (row1.removeFromLeft (130).reduced (2)); hqBtn.setBounds (row1.removeFromLeft (120).reduced (2)); agBtn.setBounds (row1.removeFromLeft (100).reduced (2)); gmodeBtn.setBounds (row1.removeFromLeft (90).reduced (2)); msBtn.setBounds (row1.removeFromLeft (60).reduced (2));
     const int gw = gb.getWidth() / 5;
     place (inGain, gb.removeFromLeft (gw)); place (inPan, gb.removeFromLeft (gw)); place (gmix, gb.removeFromLeft (gw)); place (outPan, gb.removeFromLeft (gw)); place (outGain, gb.removeFromLeft (gw));
 }

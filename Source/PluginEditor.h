@@ -84,7 +84,7 @@ private:
 
     TitSatProcessor& proc; TitSatLook laf;
     int sel = 0, curSet = 0, curGmode = -1;   // curSet: channel set being edited (0 L/stereo, 1 R, 2 M, 3 S)
-    juce::TextButton tabA { "L" }, tabB { "R" }, gmodeBtn { "IO: ST" };
+    juce::TextButton tabA { "L" }, tabB { "R" }, gmodeBtn { "IO: ST" }, msBtn { "M/S" };
     int setFor (int tab) const;   // the set index of tab 0/1 for the band's current mode
     void bindGlobal();
     juce::TextButton chanBtn, styleBtn, onBtn { "ON" }, removeBtn { "X" }, hqBtn, linBtn { "LINEAR PHASE" }, agBtn { "AUTO GAIN" };
