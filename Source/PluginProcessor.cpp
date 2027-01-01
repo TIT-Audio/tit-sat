@@ -18,12 +18,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout TitSatProcessor::layout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "linear", 1 }, "Linear phase", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "autogain", 1 }, "Auto gain", false));
     auto dbp = [] (const char* id, const char* nm, float lo, float hi, float def) { return std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, nm, NormalisableRange<float> (lo, hi, 0.01f), def, AudioParameterFloatAttributes().withLabel ("dB")); };
-    p.push_back (dbp ("inGain", "Input gain", -24.f, 24.f, 0.f)); p.push_back (dbp ("outGain", "Output gain", -24.f, 24.f, -1.f));
+    p.push_back (dbp ("inGain", "Input gain", -24.f, 24.f, 0.f)); p.push_back (dbp ("outGain", "Output gain", -24.f, 24.f, 0.f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "inPan", 1 }, "Input pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "outPan", 1 }, "Output pan", NormalisableRange<float> (-1.f, 1.f, 0.001f), 0.f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.f, 1.f, 0.001f), 1.f));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "gmode", 1 }, "Input/output mode", StringArray { "Stereo", "L / R", "M / S" }, 0));
-    p.push_back (dbp ("inGain2", "Input gain R/S", -24.f, 24.f, 0.f)); p.push_back (dbp ("outGain2", "Output gain R/S", -24.f, 24.f, -1.f));
+    p.push_back (dbp ("inGain2", "Input gain R/S", -24.f, 24.f, 0.f)); p.push_back (dbp ("outGain2", "Output gain R/S", -24.f, 24.f, 0.f));
     for (int b = 0; b < titsat::kMaxBands; ++b)
     {
         auto id = [b] (const char* n) { return ParameterID { bandId (b, n), 1 }; };

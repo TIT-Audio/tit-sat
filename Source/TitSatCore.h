@@ -11,7 +11,7 @@
 namespace titsat
 {
 constexpr int kMaxBands = 6;
-constexpr int kNumStyles = 28;
+constexpr int kNumStyles = 23;
 constexpr float kPi = 3.14159265358979f;
 
 // ---------------------------------------------------------------- filters
@@ -64,44 +64,39 @@ constexpr float kEqFreq[11] = { 31.5f, 63.f, 125.f, 250.f, 500.f, 1000.f, 2000.f
 inline const StyleDef* styleTable()
 {
     static const StyleDef t[kNumStyles] = {
-        { "Faint Valve", Std, 8.3f, 1.49f, -0.012f, -5.3f, { 0.4f, 0.2f, 0.1f, 0.1f, 0.0f, -0.0f, -0.0f, -0.0f, -0.1f, 0.4f, -1.4f } },
-        { "Pure Valve", Std, 17.1f, 1.31f, 0.052f, -8.8f, { -0.7f, 0.3f, 0.1f, -0.0f, -0.0f, -0.0f, -0.0f, 0.1f, 0.7f, -0.5f, -0.5f } },
-        { "Cozy Valve", Std, 17.2f, 1.37f, 0.232f, -6.8f, { 0.9f, 0.7f, -0.0f, -0.5f, -0.8f, -0.1f, -0.6f, -0.8f, -0.4f, 1.5f, 1.1f } },
-        { "Ruined Valve", Std, 59.8f, 5.25f, 0.189f, -30.4f, { -1.8f, -13.0f, 2.5f, -0.7f, 0.1f, 0.4f, 0.3f, 0.1f, 0.3f, 0.1f, -0.1f } },
-        { "Faint Reel", Std, 2.2f, 2.10f, 0.000f, -1.3f, { 0.0f, 0.0f, -0.0f, -0.0f, 0.0f, -0.0f, 0.0f, -0.0f, 0.0f, -0.0f, 0.1f } },
-        { "Pure Reel", Std, 26.0f, 2.24f, 0.000f, -16.3f, { -0.0f, 0.0f, -0.0f, -0.0f, -0.0f, 0.0f, -0.0f, 0.1f, 0.4f, 0.6f, 0.6f } },
-        { "Cozy Reel", Std, 25.4f, 2.27f, 0.000f, -16.0f, { 1.6f, 1.1f, 0.4f, -0.1f, -0.3f, 0.0f, -0.3f, -0.2f, 0.3f, 1.1f, -0.5f } },
-        { "Aged Reel", Std, 40.7f, 1.44f, 0.000f, -22.7f, { 0.5f, -0.1f, -0.0f, 0.0f, -0.0f, 0.0f, 0.1f, 1.1f, 1.4f, -4.0f, -19.4f } },
-        { "Stateside Combo A", Std, 52.4f, 5.07f, 0.714f, -26.5f, { -7.2f, 5.9f, 2.1f, 1.9f, 0.2f, -2.6f, 1.4f, 5.9f, -3.6f, -27.4f, -28.7f } },
-        { "Stateside Combo B", Std, 53.4f, 1.62f, 0.352f, -29.3f, { -43.3f, 11.1f, 4.1f, 14.7f, -2.5f, -0.3f, 3.9f, 14.2f, -32.1f, -16.8f, -27.1f } },
-        { "Isles Stack Rock", Std, 62.0f, 2.15f, -0.044f, -28.5f, { -19.8f, 2.4f, 0.7f, 4.7f, 1.2f, -0.2f, 3.5f, 5.7f, -6.9f, -26.1f, -29.0f } },
-        { "Isles Stack Pop", Std, 68.9f, 28.04f, 0.758f, -33.7f, { -42.7f, 9.4f, 4.4f, 7.7f, 5.3f, -2.0f, 1.7f, 14.9f, -0.2f, -29.6f, -28.2f } },
-        { "Silky Stage", Std, 21.4f, 21.92f, 0.820f, -24.4f, { -21.7f, 4.1f, 9.7f, 1.2f, -2.0f, -0.3f, 4.4f, 10.1f, 3.2f, -17.6f, -19.9f } },
-        { "Gritty Stage", Std, 52.5f, 9.65f, -0.740f, -39.5f, { -18.3f, 3.6f, 6.5f, 1.4f, 2.9f, -1.6f, 0.8f, 8.8f, 8.0f, -27.1f, -30.0f } },
-        { "Solo Stage", Std, 75.6f, 40.00f, 1.291f, -38.8f, { -8.2f, 7.4f, 12.3f, 3.1f, -1.4f, -1.3f, 1.8f, 7.7f, 8.0f, -25.8f, -30.6f } },
-        { "Shrieking Stage", Std, 80.0f, 1.65f, 0.014f, -28.0f, { -0.2f, 3.4f, -3.5f, 3.5f, -0.2f, -3.3f, 5.8f, 4.0f, -0.5f, -10.1f, -29.7f } },
-        { "Final Stage", Std, 80.0f, 1.67f, 0.038f, -18.9f, { 8.6f, 0.1f, 3.1f, 2.1f, -1.1f, 4.0f, -8.7f, 4.0f, -11.5f, -24.0f, -29.3f } },
-        { "Faint Warmth", Std, -1.0f, 1.13f, 0.000f, 2.5f, { 0.0f, 0.0f, -0.0f, -0.0f, 0.0f, -0.0f, 0.0f, 0.0f, -0.0f, 0.1f, -0.3f } },
-        { "Mild Warmth", Std, 24.2f, 2.43f, -0.000f, -16.0f, { -0.0f, 0.0f, -0.0f, -0.0f, -0.0f, 0.0f, -0.0f, 0.0f, 0.5f, 0.5f, 1.7f } },
-        { "Thick Warmth", Std, 72.7f, 1.00f, -0.000f, -27.9f, { 0.0f, -0.0f, 0.0f, 0.0f, 0.0f, -0.0f, 0.0f, -0.0f, -0.0f, -0.0f, -0.0f } },
-        { "Faint Iron", Std, 7.6f, 9.34f, 0.055f, -6.1f, { -0.2f, 0.1f, 0.0f, 0.0f, -0.0f, -0.0f, -0.0f, -0.0f, 0.0f, 0.0f, 0.1f } },
-        { "Mild Iron", Std, 21.9f, 9.49f, -0.049f, -16.7f, { -0.4f, 0.1f, 0.1f, 0.0f, -0.0f, -0.0f, -0.0f, 0.2f, -0.4f, -0.3f, -0.3f } },
-        { "Cozy Iron", Std, 37.9f, 8.45f, 0.051f, -22.2f, { -0.6f, 1.5f, 0.8f, 0.2f, -0.0f, -0.1f, -0.0f, 0.2f, 0.1f, -0.4f, -0.2f } },
-        { "Blur", FxBlur, 24.0f, 2.00f, 0.000f, -14.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
-        { "Crumble", FxCrumble, 36.0f, 2.00f, 0.000f, -22.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
-        { "Wavefold", FxWavefold, 40.0f, 2.00f, 0.000f, -26.9f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
-        { "Flipper", FxFlip, 30.0f, 2.00f, 0.000f, -14.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
-        { "Wreck", FxWreck, 36.0f, 2.00f, 0.000f, -26.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
+        { "Faint Valve", Std, 8.3f, 1.49f, -0.012f, -6.3f, { 0.4f, 0.2f, 0.1f, 0.1f, 0.0f, -0.0f, -0.0f, -0.0f, -0.1f, 0.4f, -1.4f } },
+        { "Pure Valve", Std, 17.1f, 1.31f, 0.052f, -9.8f, { -0.7f, 0.3f, 0.1f, -0.0f, -0.0f, -0.0f, -0.0f, 0.1f, 0.7f, -0.5f, -0.5f } },
+        { "Cozy Valve", Std, 17.2f, 1.37f, 0.232f, -7.8f, { 0.9f, 0.7f, -0.0f, -0.5f, -0.8f, -0.1f, -0.6f, -0.8f, -0.4f, 1.5f, 1.1f } },
+        { "Ruined Valve", Std, 59.8f, 5.25f, 0.189f, -31.4f, { -1.8f, -13.0f, 2.5f, -0.7f, 0.1f, 0.4f, 0.3f, 0.1f, 0.3f, 0.1f, -0.1f } },
+        { "Faint Reel", Std, 2.2f, 2.10f, 0.000f, -2.3f, { 0.0f, 0.0f, -0.0f, -0.0f, 0.0f, -0.0f, 0.0f, -0.0f, 0.0f, -0.0f, 0.1f } },
+        { "Pure Reel", Std, 26.0f, 2.24f, 0.000f, -17.3f, { -0.0f, 0.0f, -0.0f, -0.0f, -0.0f, 0.0f, -0.0f, 0.1f, 0.4f, 0.6f, 0.6f } },
+        { "Cozy Reel", Std, 25.4f, 2.27f, 0.000f, -17.0f, { 1.6f, 1.1f, 0.4f, -0.1f, -0.3f, 0.0f, -0.3f, -0.2f, 0.3f, 1.1f, -0.5f } },
+        { "Aged Reel", Std, 40.7f, 1.44f, 0.000f, -23.7f, { 0.5f, -0.1f, -0.0f, 0.0f, -0.0f, 0.0f, 0.1f, 1.1f, 1.4f, -4.0f, -19.4f } },
+        { "Isles Stack Pop", Std, 68.9f, 28.04f, 0.758f, -34.7f, { -42.7f, 9.4f, 4.4f, 7.7f, 5.3f, -2.0f, 1.7f, 14.9f, -0.2f, -29.6f, -28.2f } },
+        { "Silky Stage", Std, 21.4f, 21.92f, 0.820f, -25.4f, { -21.7f, 4.1f, 9.7f, 1.2f, -2.0f, -0.3f, 4.4f, 10.1f, 3.2f, -17.6f, -19.9f } },
+        { "Gritty Stage", Std, 52.5f, 9.65f, -0.740f, -40.5f, { -18.3f, 3.6f, 6.5f, 1.4f, 2.9f, -1.6f, 0.8f, 8.8f, 8.0f, -27.1f, -30.0f } },
+        { "Shrieking Stage", Std, 80.0f, 1.65f, 0.014f, -29.0f, { -0.2f, 3.4f, -3.5f, 3.5f, -0.2f, -3.3f, 5.8f, 4.0f, -0.5f, -10.1f, -29.7f } },
+        { "Faint Warmth", Std, -1.0f, 1.13f, 0.000f, 1.5f, { 0.0f, 0.0f, -0.0f, -0.0f, 0.0f, -0.0f, 0.0f, 0.0f, -0.0f, 0.1f, -0.3f } },
+        { "Mild Warmth", Std, 24.2f, 2.43f, -0.000f, -17.0f, { -0.0f, 0.0f, -0.0f, -0.0f, -0.0f, 0.0f, -0.0f, 0.0f, 0.5f, 0.5f, 1.7f } },
+        { "Thick Warmth", Std, 72.7f, 1.00f, -0.000f, -28.9f, { 0.0f, -0.0f, 0.0f, 0.0f, 0.0f, -0.0f, 0.0f, -0.0f, -0.0f, -0.0f, -0.0f } },
+        { "Faint Iron", Std, 7.6f, 9.34f, 0.055f, -7.1f, { -0.2f, 0.1f, 0.0f, 0.0f, -0.0f, -0.0f, -0.0f, -0.0f, 0.0f, 0.0f, 0.1f } },
+        { "Mild Iron", Std, 21.9f, 9.49f, -0.049f, -17.7f, { -0.4f, 0.1f, 0.1f, 0.0f, -0.0f, -0.0f, -0.0f, 0.2f, -0.4f, -0.3f, -0.3f } },
+        { "Cozy Iron", Std, 37.9f, 8.45f, 0.051f, -23.2f, { -0.6f, 1.5f, 0.8f, 0.2f, -0.0f, -0.1f, -0.0f, 0.2f, 0.1f, -0.4f, -0.2f } },
+        { "Blur", FxBlur, 24.0f, 2.00f, 0.000f, -15.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
+        { "Crumble", FxCrumble, 36.0f, 2.00f, 0.000f, -23.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
+        { "Wavefold", FxWavefold, 40.0f, 2.00f, 0.000f, -27.9f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
+        { "Flipper", FxFlip, 30.0f, 2.00f, 0.000f, -15.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
+        { "Wreck", FxWreck, 36.0f, 2.00f, 0.000f, -27.0f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
     };
     return t;
 }
 // drive knob -> input gain / output compensation, as fractions of the drive-100 % value (measured on one style, assumed for all)
 // at drive 0 the measured unit still has -2.3 dB of input gain and +3.7 dB of output gain
-constexpr float kG0 = -2.3f, kO0 = 3.7f;
+constexpr float kG0 = -2.3f, kO0 = 2.7f;   // kO0 includes the -1 dB that used to be the default output gain
 inline float driveCurveG (float d) { static const float k[5] = { 0.f, 0.159f, 0.401f, 0.708f, 1.f }; d = std::max (0.f, std::min (1.f, d)) * 4.f; const int i = std::min (3, (int) d); return k[i] + (k[i + 1] - k[i]) * (d - (float) i); }
 inline float driveCurveO (float d) { static const float k[5] = { 0.f, 0.234f, 0.583f, 0.938f, 1.f }; d = std::max (0.f, std::min (1.f, d)) * 4.f; const int i = std::min (3, (int) d); return k[i] + (k[i + 1] - k[i]) * (d - (float) i); }
 // menu grouping, in the order of the style list
-inline const char* styleGroup (int i) { return i < 4 ? "Valve" : i < 8 ? "Reel" : i < 17 ? "Stage" : i < 20 ? "Warmth" : i < 23 ? "Iron" : "FX"; }
+inline const char* styleGroup (int i) { return i < 4 ? "Valve" : i < 8 ? "Reel" : i < 12 ? "Stage" : i < 15 ? "Warmth" : i < 18 ? "Iron" : "FX"; }
 constexpr int kDefaultStyle = 6;   // Cozy Reel
 
 // ---------------------------------------------------------------- parameters
@@ -124,7 +119,7 @@ struct Params
 {
     int nBands = 1; std::array<float, kMaxBands - 1> xover { 150.f, 600.f, 2500.f, 6000.f, 12000.f }; std::array<int, kMaxBands - 1> slope { 2, 2, 2, 2, 2 }; bool ms = false;
     int gmode = 0;                  // input / output gain mode: 0 stereo (gain + pan), 1 left / right, 2 mid / side
-    float inGainDb = 0.f, inPan = 0.f, outGainDb = -1.f, outPan = 0.f, mix = 1.f;   // global: input/output gain, pans and dry/wet
+    float inGainDb = 0.f, inPan = 0.f, outGainDb = 0.f, outPan = 0.f, mix = 1.f;   // global: input/output gain, pans and dry/wet
     float inGain2Db = 0.f, outGain2Db = 0.f;   // second channel (right or side) in the L/R and M/S gain modes
     std::array<BandParams, kMaxBands> band;
 };
