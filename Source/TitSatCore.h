@@ -414,6 +414,50 @@ struct Core
         bool anySolo = false; for (int k = 0; k < nb; ++k) anySolo = anySolo || P.band[(size_t) k].solo;
         const auto& bp = P.band[(size_t) j]; const bool gated = bp.mute || (anySolo && ! bp.solo);
         const float pgl = bp.pan > 0.f ? 1.f - bp.pan : 1.f, pgr = bp.pan < 0.f ? 1.f + bp.pan : 1.f;
+        // fast path (same arithmetic as bandPre/bandPost, with everything that does not change inside the block taken out of the loop):
+        // stereo or left/right, both sets on, no feedback, no dynamics, table-based style
+        const SetP* sA = &bp.set[0]; const SetP* sB = bp.mode == 1 ? &bp.set[1] : &bp.set[0];
+        auto okSet = [] (const SetP& x) { const int k = std::max (0, std::min (x.style, kNumStyles - 1)); return x.on && x.fbAmt == 0.f && x.dyn == 0.f && styleTable()[k].fam == Std; };
+        if (! gated && bp.mode != 2 && okSet (*sA) && okSet (*sB))
+        {
+            auto& s0 = ch[0].sh[(size_t) j]; auto& s1 = ch[1].sh[(size_t) j]; auto& q = pf[(size_t) j];
+            if (! s0.fbCleared) { std::fill (s0.dl.begin(), s0.dl.end(), 0.f); s0.fbCleared = true; }
+            if (! s1.fbCleared) { std::fill (s1.dl.begin(), s1.dl.end(), 0.f); s1.fbCleared = true; }
+            const float dpan = bp.mode == 1 ? 0.f : bp.drivePan;
+            const int k0 = std::max (0, std::min (sA->style, kNumStyles - 1)), k1 = std::max (0, std::min (sB->style, kNumStyles - 1));
+            auto prep = [&] (Shaper& s, const SetP& b, int stIdx, int chan)
+            {
+                const StyleDef& sd = styleTable()[stIdx];
+                const float dr = std::max (0.f, std::min (1.f, b.drive * (chan == 0 ? 1.f - std::max (0.f, dpan) : 1.f + std::min (0.f, dpan))));
+                if (dr != s.lastDr || stIdx != s.lastSt)
+                { s.lastDr = dr; s.lastSt = stIdx; s.gc = std::pow (10.f, (kG0 + (sd.gDb - kG0) * driveCurveG (dr)) / 20.f); s.ogc = std::pow (10.f, (kO0 + (sd.outDb - kO0) * driveCurveO (dr)) / 20.f); }
+            };
+            prep (s0, *sA, k0, 0); prep (s1, *sB, k1, 1);
+            const float* t0 = shapeTables().t[k0].data(); const float* t1 = shapeTables().t[k1].data();
+            const StyleDef& d0 = styleTable()[k0]; const StyleDef& d1 = styleTable()[k1];
+            const float g0 = s0.gc, og0 = s0.ogc, g1 = s1.gc, og1 = s1.ogc, m0 = sA->mix, m1 = sB->mix, lv0 = lvG[j][0], lv1 = lvG[j][bp.mode == 1 ? 1 : 0];
+            const float hs = (float) ShapeTables::half, hi = (float) (2 * ShapeTables::half);
+            auto sh = [hs, hi] (const float* t, const StyleDef& d, float v)
+            {
+                const float u = v * 256.f + hs;
+                if (! (u > 0.f && u < hi)) return shape (d, v);
+                const int i = (int) u; const float fr = u - (float) i;
+                return t[i] + (t[i + 1] - t[i]) * fr;
+            };
+            float e0 = s0.env, e1 = s1.env;
+            for (int i = 0; i < n; ++i)
+            {
+                const float xa = l[i], xb = r[i];
+                const float ax = std::fabs (xa), bx = std::fabs (xb);
+                e0 += (ax > e0 ? envA : envR) * (ax - e0); e1 += (bx > e1 ? envA : envR) * (bx - e1);
+                float ya = sh (t0, d0, (xa * 1.f + 0.f * -0.62f) * g0) * og0, yb = sh (t1, d1, (xb * 1.f + 0.f * -0.62f) * g1) * og1;
+                q.run (ya, yb);
+                const float oa = (xa * (1.f - m0) + ya * m0) * lv0, ob = (xb * (1.f - m1) + yb * m1) * lv1;
+                l[i] = oa * pgl; r[i] = ob * pgr;
+            }
+            s0.env = e0; s1.env = e1;
+            return;
+        }
         for (int i = 0; i < n; ++i)
         {
             float a = l[i], b = r[i]; bandPair (j, bp, a, b);
